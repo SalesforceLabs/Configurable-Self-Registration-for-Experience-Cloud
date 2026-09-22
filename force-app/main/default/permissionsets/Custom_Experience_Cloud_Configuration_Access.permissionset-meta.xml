@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata">
+    <applicationVisibilities>
+        <application>Experience_Cloud_Logging</application>
+        <visible>true</visible>
+    </applicationVisibilities>
+    <description>Assign to internal System Admin Users when using the Custom Self Registration &amp; Login managed package to grant access to the Self Registration &amp; Login Configuration tab.</description>
+    <hasActivationRequired>false</hasActivationRequired>
+    <label>Custom Self Registration &amp; Login Configuration - Internal Access</label>
+    <tabSettings>
+        <tab>Self_Registration_Login_Configuration</tab>
+        <visibility>Visible</visibility>
+    </tabSettings>
+</PermissionSet>

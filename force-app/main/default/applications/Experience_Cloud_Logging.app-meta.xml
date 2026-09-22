@@ -11,9 +11,10 @@
     <isNavPersonalizationDisabled>true</isNavPersonalizationDisabled>
     <isNavTabPersistenceDisabled>false</isNavTabPersistenceDisabled>
     <isOmniPinnedViewEnabled>false</isOmniPinnedViewEnabled>
-    <label>Experience Cloud Logging</label>
+    <label>Configurable Self Registration &amp; Login</label>
     <navType>Standard</navType>
     <tabs>standard-home</tabs>
+    <tabs>Self_Registration_Login_Configuration</tabs>
     <tabs>Experience_Cloud_Log__c</tabs>
     <uiType>Lightning</uiType>
     <utilityBar>Experience_Cloud_Configuration_UtilityBar</utilityBar>

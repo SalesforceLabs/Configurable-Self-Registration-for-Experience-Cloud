@@ -1,0 +1,45 @@
+/*****************************************************************************************************
+ * AUTHOR         : Jamie Lowe (Salesforce)
+ * CREATE DATE    : 07/09/2026
+ * PURPOSE        : Layout helpers for the Experience Cloud Custom Metadata configuration utility.
+ *****************************************************************************************************/
+
+.loading-panel {
+    min-height: 12rem;
+}
+
+.mapping-modal .slds-modal__content,
+.mode-modal .slds-modal__content {
+    max-height: 70vh;
+    overflow: auto;
+}
+
+button.slds-tabs_default__link {
+    appearance: none;
+    background: transparent;
+    border: 2px solid transparent;
+    border-radius: 0;
+    box-shadow: none;
+    color: inherit;
+    cursor: pointer;
+    display: block;
+    font: inherit;
+    height: 2.5rem;
+    line-height: 2.5rem;
+    padding: 0 1rem;
+    text-align: center;
+    width: 100%;
+}
+
+button.slds-tabs_default__link:focus,
+button.slds-tabs_default__link:active {
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+}
+
+.slds-notify.slds-alert_error,
+.slds-notify.slds-alert_warning {
+    display: flex;
+    align-items: center;
+}

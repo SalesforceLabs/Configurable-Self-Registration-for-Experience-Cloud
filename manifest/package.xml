@@ -73,6 +73,7 @@
         <name>Layout</name>
     </types>
     <types>
+        <members>cmdtConfigurationAdmin</members>
         <members>customLoginCmdt</members>
          <!-- <members>customLoginCPE</members>
         <members>customPropertyEditorAccessLevelMode</members>
@@ -98,6 +99,7 @@
         <name>CustomField</name>
     </types>
     <types>
+        <members>Custom_Experience_Cloud_Configuration_Access</members>
         <members>Custom_Login_Guest_Access</members>
         <members>Custom_Login_Internal_Access</members>
         <members>Custom_Self_Registration_Guest_Access</members>
@@ -126,6 +128,7 @@
         <name>Report</name>
     </types>
     <types>
+        <members>Experience_Cloud_Configuration</members>
         <members>Experience_Cloud_Log__c</members>
         <name>CustomTab</name>
     </types>

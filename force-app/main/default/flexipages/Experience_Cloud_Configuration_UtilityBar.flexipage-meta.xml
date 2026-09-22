@@ -8,7 +8,7 @@
         <name>backgroundComponents</name>
         <type>Background</type>
     </flexiPageRegions>
-    <masterLabel>Experience Cloud Configuration UtilityBar</masterLabel>
+    <masterLabel>Self Registration &amp; Login Configuration UtilityBar</masterLabel>
     <template>
         <name>one:utilityBarTemplateDesktop</name>
         <properties>
