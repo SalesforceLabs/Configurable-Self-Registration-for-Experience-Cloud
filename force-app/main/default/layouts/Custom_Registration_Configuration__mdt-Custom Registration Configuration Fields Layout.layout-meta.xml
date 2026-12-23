@@ -148,6 +148,10 @@
             </layoutItems>
             <layoutItems>
                 <behavior>Edit</behavior>
+                <field>Validate_Email_Domain__c</field>
+            </layoutItems>
+            <layoutItems>
+                <behavior>Edit</behavior>
                 <field>Field_Required__c</field>
             </layoutItems>
             <layoutItems>
@@ -171,6 +175,10 @@
             <layoutItems>
                 <behavior>Edit</behavior>
                 <field>Field_Message__c</field>
+            </layoutItems>
+            <layoutItems>
+                <behavior>Edit</behavior>
+                <field>Email_Domain_Validation_Message__c</field>
             </layoutItems>
             <layoutItems>
                 <behavior>Edit</behavior>

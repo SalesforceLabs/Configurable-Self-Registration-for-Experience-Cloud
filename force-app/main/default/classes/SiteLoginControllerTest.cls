@@ -225,7 +225,8 @@ private class SiteLoginControllerTest {
         System.assertEquals('Passwords do not match', display.get('passwordMatchError'), 'The password match error should come from the settings record');
 
         //The guest user must not be able to discover how records are matched or which Account and Profile are used.
-        System.assertEquals(4, display.size(), 'Only the display values should be returned');
+        System.assertEquals(5, display.size(), 'Only the display values and the site base URL should be returned');
+        System.assert(display.containsKey('siteBaseUrl'), 'The site base URL is needed to check the post-login redirect');
         System.assertEquals(false, display.containsKey('customQuery'), 'The custom query must not be exposed to the browser');
         System.assertEquals(false, display.containsKey('accountId'), 'The Account Id must not be exposed to the browser');
         System.assertEquals(false, display.containsKey('passwordlessProfileId'), 'The passwordless profile must not be exposed to the browser');
@@ -278,7 +279,7 @@ private class SiteLoginControllerTest {
         }
     }
 
-    //The response is assembled by SiteUtilities.jsonBuilder so the component can parse it the same way as the registration response.
+    //The response is keyed on loginResult so the component can parse it the same way as the registration response.
     @isTest
     private static void loginResultIsBuiltWithJsonBuilderTest() {
         SiteUtilities.mockComponentSettings = loginSettings(true);
@@ -403,5 +404,123 @@ private class SiteLoginControllerTest {
         String built = SiteUtilities.buildLoginStartUrl(startUrl, '/');
         System.assertEquals(startUrl, built, 'Must not prepend Site.getBaseSecureUrl() when startURL already includes the site path');
         System.assert(!built.contains(basePath + basePath), 'Site path must not appear twice in the redirect URL');
+    }
+
+    @isTest
+    private static void resolveStartUrlRejectsPrefixBypass() {
+        System.assertEquals('/', SiteUtilities.resolveStartUrl('https://site.example.evil.com/phish', '/'), 'A lookalike host must be rejected');
+        System.assertEquals('/', SiteUtilities.resolveStartUrl('https://site.example@evil.com/phish', '/'), 'A user-info host must be rejected');
+        System.assertEquals('/', SiteUtilities.resolveStartUrl('/\\evil.com', '/'), 'A backslash path must be rejected');
+        System.assertEquals('/', SiteUtilities.resolveStartUrl('/path with space', '/'), 'A path containing whitespace must be rejected');
+    }
+
+    @isTest
+    private static void sanitiseFormInputsRedactsSecrets() {
+        Map<String, Object> sanitised = SiteUtilities.sanitiseFormInputs(new Map<String, Object>{
+            'Password' => 'secret123',
+            'confirmPassword' => 'secret123',
+            'verificationCode' => '654321',
+            'identifier' => 'abc',
+            'MobilePhone' => '07700900123',
+            'Email' => 'person@example.com'
+        });
+
+        System.assertEquals('HIDDEN', sanitised.get('Password'), 'Password should be redacted regardless of case');
+        System.assertEquals('HIDDEN', sanitised.get('confirmPassword'), 'Confirm password should be redacted');
+        System.assertEquals('HIDDEN', sanitised.get('verificationCode'), 'Verification code should be redacted');
+        System.assertEquals('HIDDEN', sanitised.get('identifier'), 'Identifier should be redacted');
+        System.assertEquals('07700900123', sanitised.get('MobilePhone'), 'Phone numbers should be passed through unchanged');
+        System.assertEquals('person@example.com', sanitised.get('Email'), 'Email should remain');
+
+        String logged = String.valueOf(sanitised);
+        System.assertEquals(false, logged.contains('secret123'), 'The sanitised map should not contain the password');
+        System.assertEquals(false, logged.contains('654321'), 'The sanitised map should not contain the verification code');
+    }
+
+    @isTest
+    private static void passwordlessLoginMissingUserReturnsUniformResponse() {
+        SiteUtilities.mockComponentSettings = loginSettings(true);
+        SiteUtilities.messages.clear();
+
+        String result = SiteLoginController.loginUser('{"Email":"nobody-passwordless@example.com","password":"secret123"}', null);
+        Map<String, Object> parsed = (Map<String, Object>) JSON.deserializeUntyped(result);
+        Map<String, Object> firstResult = (Map<String, Object>) ((List<Object>) parsed.get('loginResult'))[0];
+
+        System.assertEquals(true, firstResult.get('showVerificationCode'), 'A missing user should see the same verification step');
+        System.assert(String.isNotBlank((String) firstResult.get('verificationId')), 'A placeholder identifier should be returned');
+        System.assertEquals(false, String.join(SiteUtilities.messages, '\n').contains('secret123'), 'The password should not be written to the log');
+
+        SiteUtilities.mockComponentSettings = null;
+        SiteUtilities.messages.clear();
+    }
+
+    private static Map<String, Object> passwordlessResult(String username) {
+        String result = SiteLoginController.loginUser('{"Email":"' + username + '"}', null);
+        Map<String, Object> parsed = (Map<String, Object>) JSON.deserializeUntyped(result);
+        return (Map<String, Object>) ((List<Object>) parsed.get('loginResult'))[0];
+    }
+
+    private static void assertPlaceholderResponse(Map<String, Object> result, String reason) {
+        System.assertEquals(true, result.get('showVerificationCode'), reason + ' should see the verification step');
+        String identifier = (String) result.get('verificationId');
+        System.assertNotEquals('123456', identifier, reason + ' should not be sent a code');
+        System.assertEquals(20, identifier.length(), reason + ' should get an identifier the same length as a real one');
+    }
+
+    @isTest
+    private static void passwordlessLoginInactiveUserReturnsUniformResponse() {
+        System.runAs(new User(Id = UserInfo.getUserId())) {
+            update new User(Id = [SELECT Id FROM User WHERE Username = :USERNAME_OTHER].Id, IsActive = false);
+        }
+        SiteUtilities.mockComponentSettings = loginSettings(true);
+
+        assertPlaceholderResponse(passwordlessResult(USERNAME_OTHER), 'An inactive user');
+    }
+
+    @isTest
+    private static void passwordlessLoginInternalUserReturnsUniformResponse() {
+        SiteUtilities.mockComponentSettings = loginSettings(true);
+
+        assertPlaceholderResponse(passwordlessResult(UserInfo.getUserName()), 'An internal user');
+    }
+
+    @isTest
+    private static void passwordlessLoginSendFailureReturnsUniformResponse() {
+        SiteUtilities.mockComponentSettings = loginSettings(true);
+        SiteUtilities.simulateSendVerificationCodeException = true;
+        SiteUtilities.messages.clear();
+
+        assertPlaceholderResponse(passwordlessResult(USERNAME_SUCCESSFUL), 'A user whose code cannot be sent');
+        System.assert(String.join(SiteUtilities.messages, '\n').contains('could not be sent'), 'The send failure should be logged');
+    }
+
+    @isTest
+    private static void placeholderIdentifierMatchesRealFormat() {
+        String identifier = SiteUtilities.placeholderVerificationIdentifier();
+        String decoded = EncodingUtil.base64Decode(identifier).toString();
+
+        System.assertEquals(20, identifier.length(), 'Real identifiers are 20 Base64 characters');
+        System.assertEquals(15, decoded.length(), 'Real identifiers decode to a 15 character Id');
+        System.assert(decoded.startsWith('0Qt' + UserInfo.getOrganizationId().substring(3, 5)), 'Real identifiers start with the verification prefix and pod code');
+        System.assertNotEquals(identifier, SiteUtilities.placeholderVerificationIdentifier(), 'Each placeholder should be different');
+    }
+
+    @isTest
+    private static void verifyUserMissingUserUsesConfiguredMessage() {
+        SiteUtilities.mockComponentSettings = loginSettings(true);
+        SiteUtilities.messages.clear();
+
+        try {
+            SiteUtilities.verifyUser('{"Email":"missing@example.com","identifier":"abc","verificationCode":"999111"}', SiteUtilities.LOGIN_COMPONENT_NAME, null);
+            System.assert(false, 'Verification without a user should fail');
+        }
+        catch (AuraHandledException ex) {
+            System.assertEquals('code verification failed', ex.getMessage(), 'The guest should see the configured verification message');
+            System.assertEquals(false, String.join(SiteUtilities.messages, '\n').contains('999111'), 'The verification code should not be written to the log');
+        }
+        finally {
+            SiteUtilities.mockComponentSettings = null;
+            SiteUtilities.messages.clear();
+        }
     }
 }

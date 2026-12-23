@@ -45,3 +45,24 @@ $RECYCLE.BIN/
 **/__pycache__/
 **/.venv/
 **/venv/
+
+# Deprecated packaging org classes (ignored in .forceignore)
+**/RetrievePersonAccountRecordTypes.cls
+**/RetrievePersonAccountRecordTypes.cls-meta.xml
+**/RetrievePersonAccountRecordTypesTestOld.cls
+**/RetrievePersonAccountRecordTypesTestOld.cls-meta.xml
+
+# Old packaging metadata that cannot be removed from the package or devorg due to packaging constraints
+**/lightningTypes/
+**/experiencePropertyTypeBundles/
+
+# Deprecated LWCs that cannot be removed from the package or devorg due to packaging constraints
+**/lwc/customLoginCPE/
+**/lwc/customPropertyEditorAccessLevelMode/
+**/lwc/customPropertyEditorCreateType/
+**/lwc/customPropertyEditorProfiles/
+**/lwc/customPropertyEditorQuery/
+**/lwc/customPropertyEditorRecordTypes/
+**/lwc/customPropertyEditorVerificationMethods/
+**/lwc/customSelfRegistrationCPE/
+**/lwc/customSelfRegistrationCPropEditor/

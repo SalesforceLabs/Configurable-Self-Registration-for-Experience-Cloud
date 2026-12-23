@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Validate_Email_Domain__c</fullName>
+    <defaultValue>false</defaultValue>
+    <deprecated>false</deprecated>
+    <description>Self Registration only. When ticked, the value submitted for this field is checked by the Email Domain Validator Class. If the class returns false, the Email Domain Validation Message on this mapping is shown and registration stops. Any field can be checked, not only Email or PersonEmail. Leave unticked to skip the check for this field.</description>
+    <externalId>false</externalId>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <inlineHelpText>Self Registration only. Check this field with the Email Domain Validator Class. If it is rejected, the Email Domain Validation Message on this mapping is shown.</inlineHelpText>
+    <label>Validate Email Domain</label>
+    <type>Checkbox</type>
+</CustomField>

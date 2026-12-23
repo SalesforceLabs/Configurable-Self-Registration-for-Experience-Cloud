@@ -8,8 +8,7 @@
     min-height: 12rem;
 }
 
-.mapping-modal .slds-modal__content,
-.mode-modal .slds-modal__content {
+.mapping-modal .slds-modal__content {
     max-height: 70vh;
     overflow: auto;
 }

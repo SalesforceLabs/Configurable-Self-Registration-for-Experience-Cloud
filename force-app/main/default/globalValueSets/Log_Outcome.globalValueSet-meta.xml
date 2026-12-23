@@ -56,11 +56,6 @@
         <label>User Create Failed</label>
     </customValue>
     <customValue>
-        <fullName>Record Delete Failed</fullName>
-        <default>false</default>
-        <label>Record Delete Failed</label>
-    </customValue>
-    <customValue>
         <fullName>Query Error</fullName>
         <default>false</default>
         <label>Query Error</label>
@@ -99,6 +94,11 @@
         <fullName>Verification Success</fullName>
         <default>false</default>
         <label>Verification Success</label>
+    </customValue>
+    <customValue>
+        <fullName>Email Domain Rejected</fullName>
+        <default>false</default>
+        <label>Email Domain Rejected</label>
     </customValue>
     <description>Outcome of a login or self-registration attempt, used on Experience Cloud Log</description>
     <masterLabel>Log Outcome</masterLabel>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Portal_Name__c</fullName>
+    <description>The Site API name these settings apply to, the same value field mappings use in Portal API Name. Use ALL for the default settings every site uses when it has no record of its own. A blank value is treated as ALL.</description>
+    <externalId>false</externalId>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <inlineHelpText>Site API name these settings apply to, or ALL for the default used by every site without its own record.</inlineHelpText>
+    <label>Portal Name</label>
+    <length>255</length>
+    <required>false</required>
+    <type>Text</type>
+    <unique>false</unique>
+</CustomField>

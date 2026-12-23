@@ -195,6 +195,25 @@ private class SiteRegistrationControllerTest {
         settings = new Map<String, Object>{'customQuery' => 'SELECT Id,AccountId FROM Contact LIMIT 1', 'objectToQuery' => 'Contact', 'createNotFound' => false,
                                            'enablePasswordlessLogin' => true, 'passwordlessProfileId' => ''};
         System.assert(SiteUtilities.validateSelfRegistrationSettings(settings).contains('Please set a Passwordless Profile'), 'A blank passwordless profile should be rejected');
+
+        //SMS mode hides Email, so a query bound to :Email can never run.
+        settings = new Map<String, Object>{'customQuery' => 'SELECT Id,AccountId FROM Contact WHERE Email = :Email LIMIT 1', 'objectToQuery' => 'Contact', 'createNotFound' => false,
+                                           'enablePasswordlessLogin' => true, 'passwordlessMethod' => 'SMS', 'passwordlessProfileId' => 'Not A Real Profile'};
+        System.assert(SiteUtilities.validateSelfRegistrationSettings(settings).contains(':Email'), 'A query bound to a field SMS mode hides should be rejected');
+    }
+
+    @isTest
+    private static void customQueryBindsHiddenByModeTest() {
+        String emailQuery = 'SELECT Id FROM Account WHERE PersonEmail = :Email OR PersonEmail = : PersonEmail OR Name = \'a:Email\' LIMIT 1';
+        System.assertEquals(new List<String>{'Email', 'PersonEmail'}, SiteUtilities.customQueryBindsHiddenByMode(emailQuery, true, true), 'SMS mode hides Email binds; quoted text is not a bind');
+        System.assertEquals(new List<String>(), SiteUtilities.customQueryBindsHiddenByMode(emailQuery, true, false), 'Email mode shows Email');
+        System.assertEquals(new List<String>(), SiteUtilities.customQueryBindsHiddenByMode(emailQuery, false, false), 'Password mode shows Email');
+
+        String phoneQuery = 'SELECT Id FROM Contact WHERE MobilePhone = :MobilePhone AND CreatedDate = LAST_N_DAYS:30';
+        System.assertEquals(new List<String>{'MobilePhone'}, SiteUtilities.customQueryBindsHiddenByMode(phoneQuery, true, false), 'Email mode hides MobilePhone');
+        System.assertEquals(null, SiteUtilities.customQueryModeError(phoneQuery, true, true), 'SMS mode shows MobilePhone');
+        System.assert(SiteUtilities.customQueryModeError(phoneQuery, false, false).contains('Password mode'), 'The message should name the mode');
+        System.assertEquals(new List<String>(), SiteUtilities.customQueryBindsHiddenByMode(null, true, true), 'A blank query has no binds');
     }
 
     //The settings hold a profile name rather than an Id, so a typo must produce a configuration message instead of a raw query exception.
@@ -460,43 +479,6 @@ private class SiteRegistrationControllerTest {
         } 
     }
 
-    //Requesting too many codes for the same email/mobile during passwordless registration causes a failure and the Person Account created should be deleted.
-    @isTest
-    private static void deleteRecordTest() {
-        // The query in config needs to be valid for the org
-        String customQuery = isPersonAccountEnabled() ? 'SELECT Id,PersonEmail FROM Account WHERE PersonEmail = :Email LIMIT 1' : 'SELECT Id,Email,AccountId FROM Contact WHERE Email = :Email LIMIT 1';
-        String configurationOptions = '{"loggingEnabled":"true", "objectToQuery": "Account", "createNotFound":"true", "objectCreateType":"", "customQuery":"'+ customQuery +'", "accessLevelMode":"System", "noRecordFoundError":"No record found" , "errorOnCreate": "There was a problem creating a record", "sendEmailConfirmation":"false", "portalLoginError":"There was a problem logging in", "portalErrorSendVerificationCode": "testfailure"}';
-        Map<String, Object> configurationOptionsObject = (Map<String, Object>) JSON.deserializeUntyped(configurationOptions);
-
-        Account acc = new Account();
-        acc.Name = 'TestAcc';
-        insert acc;
-
-        Contact con = new Contact();
-        con.FirstName = 'Test';
-        con.LastName = 'Contact';
-        con.AccountId = acc.Id;
-        con.Email = 'usercontact_to_delete@test.com';
-        insert con;
-
-        //Test exception.
-        try {
-            SiteUtilities.deleteRecord(acc.Id, 'WrongType', 'Self Registration', configurationOptionsObject);
-        }
-        catch (Exception e) {
-            System.assertEquals('Script-thrown exception', e.getMessage(), 'Incorrect type passed, exception generated');
-        } 
-        
-        SiteUtilities.deleteRecord(con.Id, 'Contact', 'Self Registration', configurationOptionsObject);
-        SiteUtilities.deleteRecord(acc.Id, 'Account', 'Self Registration', configurationOptionsObject);
-
-        Integer conCount = [SELECT count() FROM Contact WHERE Id = :con.Id];
-        Integer accCount = [SELECT count() FROM Account WHERE Id = :acc.Id];
-        
-        System.assertEquals(conCount, 0, 'Contact was created and deleted successfully');
-        System.assertEquals(accCount, 0, 'Account was created and deleted successfully');        
-    }
-
     //Test that person accounts are enabled
     @isTest
     private static void isPersonAccountEnabledTest() {
@@ -640,7 +622,7 @@ private class SiteRegistrationControllerTest {
             System.assert(false, 'Should have thrown AuraHandledException');
         } catch (AuraHandledException e) {
             // Verify the exception message matches the configured error message
-            System.assertEquals('Script-thrown exception', e.getMessage(), 'Should throw configured error message');
+            System.assertEquals('Error sending verification code', e.getMessage(), 'Should throw configured error message');
             
             // Verify messages were added (line 160)
             System.assert(SiteUtilities.messages.size() > 0, 'Should have logged error messages');
@@ -653,26 +635,9 @@ private class SiteRegistrationControllerTest {
             }
             System.assertEquals(true, foundErrorMessage, 'Should have logged error message about sending verification code');
             
-            // Verify that deleteRecord was called (lines 163-167)
-            // Since createNotFound=true and recordCreated=true, the record should be deleted
-            Boolean foundDeleteMessage = false;
             for (String msg : SiteUtilities.messages) {
-                if (msg.contains('Deleting created record Id') || msg.contains('Record was successfully deleted')) {
-                    foundDeleteMessage = true;
-                    break;
-                }
+                System.assertEquals(false, msg.contains('Deleting created record'), 'The rollback discards the created record, so no explicit delete should run');
             }
-            System.assertEquals(true, foundDeleteMessage, 'Should have logged delete record messages');
-            
-            // Verify the record was actually deleted
-            // Note: For Person Accounts, we verify deletion via log messages since PersonEmail field
-            // cannot be queried in Contact orgs (causes linter errors)
-            if (!isPersonAccountEnabled()) {
-                // For Contact orgs, verify the Contact was deleted
-                List<Contact> contacts = [SELECT Id FROM Contact WHERE Email = 'exceptiontest@test.com'];
-                System.assertEquals(0, contacts.size(), 'Contact should have been deleted');
-            }
-            // For Person Accounts, deletion is verified via the log messages checked above
         } finally {
             // Clean up
             SiteUtilities.simulateSendVerificationCodeException = false;
@@ -876,7 +841,7 @@ private class SiteRegistrationControllerTest {
             SiteRegistrationController.registerUser(formInputs, null);
             // If it succeeds (e.g. org allows orphan contacts), this assert will fail, but usually they are private.
         } catch (AuraHandledException e) {
-             System.assertEquals('Script-thrown exception', e.getMessage(), 'Should catch exception from createContact');
+             System.assertEquals('Creation Failed', e.getMessage(), 'Should catch exception from createContact');
         }
     }
 
@@ -939,7 +904,7 @@ private class SiteRegistrationControllerTest {
             System.assert(false, 'Should have thrown exception for existing username');
         } catch (AuraHandledException e) {
             // Exception path (lines 72-76) - verify correct message
-            System.assertEquals('Script-thrown exception', e.getMessage(), 'Should throw exception');
+            System.assertEquals('Username already taken', e.getMessage(), 'Should throw exception');
             // Verify logging was called (line 74)
             System.assert(SiteUtilities.messages.size() > 0, 'Should have logged messages');
             // Verify the specific message about username existing was added (line 73)
@@ -1212,6 +1177,12 @@ private class SiteRegistrationControllerTest {
         catch (Exception e) {
             System.assertNotEquals(null, e, 'UserManagement cannot verify a code in a test context.');
         }
+        try {
+            wrapper.verifyUser('{"Email":"user@test.com", "identifier":"123456", "verificationCode":"123456"}', SiteUtilities.SELF_REG_COMPONENT_NAME, '/s/');
+        }
+        catch (Exception e) {
+            System.assertNotEquals(null, e, 'UserManagement cannot verify a code in a test context.');
+        }
 
         //Site.login() may return an empty PageReference URL in tests, or null (then we fall back to the configured Portal Redirect).
         Map<String, Object> settings = new Map<String, Object>{'loggingEnabled' => true, 'portalRedirect' => '/', 'portalLoginError' => 'Login error'};
@@ -1220,6 +1191,12 @@ private class SiteRegistrationControllerTest {
         System.assert(
             String.isBlank(loginResult) || loginResult == expectedFallback || loginResult == '/',
             'Expected an empty Site.login result or the configured portal redirect fallback. Actual: ' + loginResult
+        );
+
+        String startUrlResult = wrapper.loginUser('user@test.com', 'Testing123!', settings, '/s/');
+        System.assert(
+            String.isBlank(startUrlResult) || startUrlResult == SiteUtilities.buildLoginStartUrl('/s/', '/') || startUrlResult == '/',
+            'Expected an empty Site.login result or the start URL. Actual: ' + startUrlResult
         );
     }
 
@@ -1510,5 +1487,110 @@ private class SiteRegistrationControllerTest {
         } else {
             System.assert(true, 'Person Accounts not enabled, skipping test');
         }
+    }
+
+    @isTest
+    private static void registrationFieldsIgnoreUnconfiguredAndProtectedValues() {
+        Account parent = new Account(Name = 'Configured Parent');
+        Account injected = new Account(Name = 'Injected Account');
+        insert new List<Account>{ parent, injected };
+
+        SiteUtilities.mockMetadataList = new List<SiteUtilities.CustomConfigurationWrapper>{
+            createMockMetadataWrapper('text', 'FirstName', 'First Name', null, null, null, true, null, null, null),
+            createMockMetadataWrapper('text', 'LastName', 'Last Name', null, null, null, true, null, null, null),
+            createMockMetadataWrapper('text', 'Email', 'Email', null, null, null, true, null, null, null),
+            createMockMetadataWrapper('text', 'ProfileId', 'Profile', null, null, null, false, null, null, null),
+            createMockMetadataWrapper('text', 'AccountId', 'Account', null, null, null, false, null, null, null)
+        };
+
+        Map<String, Object> formInputs = new Map<String, Object>{
+            'FirstName' => 'Allowed',
+            'LastName' => 'User',
+            'Email' => 'allowed@example.com',
+            'Title' => 'Attacker',
+            'AccountId' => injected.Id,
+            'ProfileId' => UserInfo.getProfileId(),
+            'Department' => 'Attacker'
+        };
+        Map<String, Object> configOptions = new Map<String, Object>{
+            'loggingEnabled' => false,
+            'accountId' => parent.Id,
+            'enablePasswordlessLogin' => false
+        };
+
+        User unsaved = SiteRegistrationController.createUnsavedUser(formInputs, configOptions);
+        System.assertEquals('allowed@example.com', unsaved.Email, 'Configured Email should be copied');
+        System.assertEquals(null, unsaved.ProfileId, 'ProfileId must be set by the server, not the form');
+        System.assertEquals(null, unsaved.ContactId, 'ContactId must be set by the server, not the form');
+        System.assertEquals(null, unsaved.Department, 'Unconfigured User fields must be ignored');
+
+        Id contactId = SiteRegistrationController.createContact(formInputs, configOptions);
+        Contact created = [SELECT AccountId, Title, Email FROM Contact WHERE Id = :contactId];
+        System.assertEquals(parent.Id, created.AccountId, 'AccountId must come from the settings record');
+        System.assertEquals(null, created.Title, 'Unconfigured Contact fields must be ignored');
+        System.assertEquals('allowed@example.com', created.Email, 'Configured Email should be copied');
+
+        SiteUtilities.mockMetadataList = null;
+    }
+
+    @isTest
+    private static void getCustomConfigurationIgnoresSensitiveUrlParameters() {
+        SiteUtilities.mockMetadataList = new List<SiteUtilities.CustomConfigurationWrapper>{
+            createMockMetadataWrapper('text', 'Email', 'Email', null, null, null, false, null, null, null),
+            createMockMetadataWrapper('text', 'password', 'Password', null, null, null, false, null, null, null),
+            createMockMetadataWrapper('text', 'verificationCode', 'Code', null, null, null, false, null, null, null),
+            createMockMetadataWrapper('text', 'identifier', 'Identifier', null, null, null, false, null, null, null)
+        };
+        mockValidSelfRegistrationSettings();
+
+        String result = SiteUtilities.getCustomConfiguration(
+            '{"Email":"person@example.com","password":"secret123","verificationCode":"999111","identifier":"abc"}',
+            'Self Registration'
+        );
+        List<Object> fields = (List<Object>) JSON.deserializeUntyped(result);
+        for (Object fieldObj : fields) {
+            Map<String, Object> field = (Map<String, Object>) fieldObj;
+            if (field.get('fieldName') == 'Email') {
+                System.assertEquals('person@example.com', field.get('fieldValue'), 'A normal field may be prefilled from the URL');
+            }
+            else {
+                System.assertEquals('', field.get('fieldValue'), 'Sensitive fields must not be prefilled from the URL');
+            }
+        }
+
+        SiteUtilities.mockMetadataList = null;
+        SiteUtilities.mockComponentSettings = null;
+    }
+
+    @isTest
+    private static void getCustomConfigurationHidesConfigurationDetails() {
+        SiteUtilities.mockComponentSettings = new Map<String, Object>{
+            'customQuery' => '',
+            'objectToQuery' => '',
+            'createNotFound' => false
+        };
+
+        try {
+            SiteUtilities.getCustomConfiguration('{}', 'Self Registration');
+            System.assert(false, 'Invalid settings should stop the form from loading');
+        }
+        catch (AuraHandledException ex) {
+            System.assertEquals(SiteUtilities.GUEST_FORM_ERROR, ex.getMessage(), 'The guest should see one generic configuration message');
+            System.assertEquals(false, ex.getMessage().contains('Custom Query'), 'The guest message should not describe the configuration');
+        }
+        finally {
+            SiteUtilities.mockComponentSettings = null;
+        }
+    }
+
+    @isTest
+    private static void passwordUserIsLinkedOnlyToAContactCreatedByRegistration() {
+        Id contactId = '003000000000001AAA';
+        Id accountId = '001000000000001AAA';
+
+        System.assertEquals(contactId, SiteRegistrationController.getCreatedContactIdForUser('Contact', true, contactId), 'A Contact created by registration should be linked to the new user');
+        System.assertEquals(null, SiteRegistrationController.getCreatedContactIdForUser('Contact', false, accountId), 'A matched record returns an AccountId and should not be set as the ContactId');
+        System.assertEquals(null, SiteRegistrationController.getCreatedContactIdForUser('Person Account', true, accountId), 'A Person Account is linked through its account');
+        System.assertEquals(null, SiteRegistrationController.getCreatedContactIdForUser('Contact', true, null), 'No record means nothing to link');
     }
 }

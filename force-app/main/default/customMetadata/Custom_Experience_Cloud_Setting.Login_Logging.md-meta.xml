@@ -4,7 +4,7 @@
     <protected>false</protected>
     <values>
         <field>Access_Level_Mode__c</field>
-        <value xsi:type="xsd:string">System</value>
+        <value xsi:type="xsd:string">User</value>
     </values>
     <values>
         <field>Account_Id__c</field>
@@ -35,12 +35,20 @@
         <value xsi:nil="true"/>
     </values>
     <values>
+        <field>Blocked_Email_Domains__c</field>
+        <value xsi:nil="true"/>
+    </values>
+    <values>
+        <field>Email_Domain_Validator_Class__c</field>
+        <value xsi:nil="true"/>
+    </values>
+    <values>
         <field>Enable_Passwordless_Login__c</field>
         <value xsi:type="xsd:boolean">false</value>
     </values>
     <values>
         <field>Enable__c</field>
-        <value xsi:type="xsd:boolean">true</value>
+        <value xsi:type="xsd:boolean">false</value>
     </values>
     <values>
         <field>Error_On_Create__c</field>
@@ -93,6 +101,10 @@
     <values>
         <field>Portal_Redirect__c</field>
         <value xsi:type="xsd:string">/</value>
+    </values>
+    <values>
+        <field>Portal_Name__c</field>
+        <value xsi:type="xsd:string">ALL</value>
     </values>
     <values>
         <field>Portal_Registration_Error__c</field>

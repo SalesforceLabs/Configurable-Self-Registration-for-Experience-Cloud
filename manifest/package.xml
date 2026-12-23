@@ -9,6 +9,12 @@
         <members>MockProvider</members>
         <!-- <members>RetrievePersonAccountRecordTypes</members> -->
         <!-- <members>RetrievePersonAccountRecordTypesTestOld</members> -->
+        <members>EmailDomainValidator</members>
+        <members>EmailDomainValidatorTest</members>
+        <members>BlockedEmailDomainValidator</members>
+        <members>CmdtConfigurationController</members>
+        <members>CmdtConfigurationControllerTest</members>
+        <members>CmdtMetadataDeployCallback</members>
         <members>SiteLoginController</members>
         <members>SiteLoginControllerTest</members>
         <members>SiteRegistrationController</members>
@@ -43,14 +49,6 @@
         <members>ExperienceCloudLogging/kLxmcSIqDvcNNBPSwUtAEFhlibySXQ</members>
         <name>Dashboard</name>
     </types>
-    <!--<types>
-        <members>layoutProps</members>
-        <name>ExperiencePropertyTypeBundle</name>
-    </types>
-    <types>
-        <members>registrationLayoutProps</members>
-        <name>LightningTypeBundle</name>
-    </types>-->
     <types>
         <members>Experience_Cloud_Logging_Home_Page</members>
         <members>Experience_Cloud_Configuration_UtilityBar</members>
@@ -75,14 +73,6 @@
     <types>
         <members>cmdtConfigurationAdmin</members>
         <members>customLoginCmdt</members>
-         <!-- <members>customLoginCPE</members>
-        <members>customPropertyEditorAccessLevelMode</members>
-        <members>customPropertyEditorCreateType</members>
-        <members>customPropertyEditorProfiles</members>
-        <members>customPropertyEditorQuery</members>
-        <members>customPropertyEditorRecordTypes</members>
-        <members>customPropertyEditorVerificationMethods</members>
-        <members>customSelfRegistrationCPropEditor</members>-->
         <members>customSelfRegistrationCmdt</members>
         <name>LightningComponentBundle</name>
     </types>
@@ -90,6 +80,7 @@
         <members>Custom_Registration_Configuration__mdt</members>
         <members>Custom_Login_Configuration__mdt</members>
         <members>Custom_Experience_Cloud_Setting__mdt</members>
+        <members>Experience_Cloud_CMDT_Deploy__e</members>
         <members>Experience_Cloud_Event__e</members>
         <members>Experience_Cloud_Log__c</members> 
         <name>CustomObject</name>
@@ -97,6 +88,10 @@
     <types>
         <members>User.Portal_Username__c</members>
         <name>CustomField</name>
+    </types>
+    <types>
+        <members>Manage_Experience_Cloud_Auth_Configuration</members>
+        <name>CustomPermission</name>
     </types>
     <types>
         <members>Custom_Experience_Cloud_Configuration_Access</members>
@@ -128,8 +123,8 @@
         <name>Report</name>
     </types>
     <types>
-        <members>Experience_Cloud_Configuration</members>
         <members>Experience_Cloud_Log__c</members>
+        <members>Self_Registration_Login_Configuration</members>
         <name>CustomTab</name>
     </types>
     <version>65.0</version>

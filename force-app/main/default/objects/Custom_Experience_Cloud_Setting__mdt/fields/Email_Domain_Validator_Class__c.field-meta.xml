@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Email_Domain_Validator_Class__c</fullName>
+    <deprecated>false</deprecated>
+    <description>Self Registration only. Optional Apex class that implements EmailDomainValidator. Registration calls the class with the submitted email address. If it returns false, the Regex Message on each Custom Registration Configuration mapping with Validate Email Domain ticked is shown. Leave blank to skip the check. BlockedEmailDomainValidator rejects the domains in Blocked Email Domains. The named class must be granted to the site Guest User.</description>
+    <externalId>false</externalId>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <inlineHelpText>Self Registration only. Apex class that implements EmailDomainValidator. If it returns false, the Regex Message on each mapping with Validate Email Domain ticked is shown. BlockedEmailDomainValidator uses Blocked Email Domains. Leave blank to skip the check.</inlineHelpText>
+    <label>Email Domain Validator Class</label>
+    <length>255</length>
+    <required>false</required>
+    <type>Text</type>
+    <unique>false</unique>
+</CustomField>

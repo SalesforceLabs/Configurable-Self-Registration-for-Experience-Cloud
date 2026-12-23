@@ -1,8 +1,14 @@
-# Configurable Self Registration & Login LWC for Experience Cloud - Admin Installation & Setup Guide - Winter 27 (Managed Package v2.0)
+# Configurable Self Registration & Login LWC for Experience Cloud - Admin Installation & Setup Guide - Winter 27 (Managed Package v2.1)
 
 **<u>Summary</u>**
 
-This package includes 2 components - **SF Labs: Custom Self Registration** and **SF Labs: Custom Login**. It is designed for use in Experience Cloud sites where the out of the box components do not meet your business needs and configurability is required. The components can be used together to complement each other, or individually.
+This package includes 3 main components:
+
+* **SF Labs: Custom Self Registration**
+* **SF Labs: Custom Login**
+* **SF Labs: Self Registration & Login Configuration**
+
+The components are designed for use in Experience Cloud sites where the out of the box components do not meet your business needs and configurability is required. The components can be used together to complement each other, or individually.
 
 From v2.0, all behavioural settings (queries, redirects, error messages, passwordless options, logging) are stored on Custom Metadata Type records, not in Experience Builder. The components expose no property-panel settings. This keeps the custom query, Account Id, profile and record type hidden from the guest user making the component secure.
 
@@ -48,21 +54,25 @@ Navigate to the Login or Register page, then drag and drop the relevant **SF Lab
 
 **<u>Permission Sets</u>**
 
-There are four Permission Sets provided as part of the package:
+There are five Permission Sets provided as part of the package:
 
 * Custom Login - Guest Access
 * Custom Login - Internal Access
 * Custom Self Registration - Guest Access
 * Custom Self Registration - Internal Access
+* Custom Self Registration & Login Configuration - Internal Access
 
-These Permission Sets should be assigned appropriately to allow access to the necessary Objects & Fields, Custom Metadata Types and Apex Classes which control the component’s various features.
+These Permission Sets should be assigned appropriately to allow access to the necessary Objects & Fields, Custom Metadata Types, Custom Permissions, App/Tab, and Apex Classes which control the components and the configuration admin app.
 
-| Permission Set Name | Object & Field | Custom Metadata Type | Apex Class |
+| Permission Set Name | Object & Field | Custom Metadata Type | Apex Class / Other |
 | :--- | :--- | :--- | :--- |
-| Custom Login - Guest Access | Experience Cloud Event<br>User (Custom Field only) | Custom Experience Cloud Setting<br>Custom Login Configuration | SiteLoginController<br>SiteUtilties<br>LoginHistory |
-| Custom Login - Internal Access | Experience Cloud Log<br>Experience Cloud Event<br>User (Custom Field only) | Custom Experience Cloud Setting<br>Custom Login Configuration | SiteLoginController<br>SiteUtilties<br>LoginHistory |
-| Custom Self Registration - Guest Access | Experience Cloud Event<br>User (Custom Field only) | Custom Experience Cloud Setting<br>Custom Registration Configuration | SiteRegistrationController<br>SiteUtilties<br>RetrieveRecordsForQuery<br>RetrieveNetworkMembers |
-| Custom Self Registration - Internal Access | Experience Cloud Log<br>Experience Cloud Event<br>User (Custom Field only) | Custom Experience Cloud Setting<br>Custom Registration Configuration | SiteLoginController<br>SiteRegistrationController<br>SiteUtilties<br>LoginHistory<br>RetrieveRecordsForQuery<br>RetrieveNetworkMembers |
+| Custom Login - Guest Access | Experience Cloud Event<br>User (Custom Field only) | Custom Experience Cloud Setting<br>Custom Login Configuration | SiteLoginController<br>SiteUtilities<br>LoginHistory |
+| Custom Login - Internal Access | Experience Cloud Log<br>Experience Cloud Event<br>User (Custom Field only) | Custom Experience Cloud Setting<br>Custom Login Configuration | SiteLoginController<br>SiteUtilities<br>LoginHistory |
+| Custom Self Registration - Guest Access | Experience Cloud Event<br>User (Custom Field only) | Custom Experience Cloud Setting<br>Custom Registration Configuration | SiteRegistrationController<br>SiteUtilities<br>RetrieveRecordsForQuery<br>RetrieveNetworkMembers |
+| Custom Self Registration - Internal Access | Experience Cloud Log<br>Experience Cloud Event<br>User (Custom Field only) | Custom Experience Cloud Setting<br>Custom Registration Configuration | SiteLoginController<br>SiteRegistrationController<br>SiteUtilities<br>LoginHistory<br>RetrieveRecordsForQuery<br>RetrieveNetworkMembers |
+| Custom Self Registration & Login Configuration - Internal Access | Experience Cloud CMDT Deploy (Platform Event - Read) | Custom Experience Cloud Setting<br>Custom Login Configuration<br>Custom Registration Configuration | CmdtConfigurationController<br>Custom Permission: `Manage_Experience_Cloud_Auth_Configuration`<br>App: Configurable Self Registration & Login<br>Tab: Configuration |
+
+> **IMPORTANT:** Assign **Custom Self Registration & Login Configuration - Internal Access** only to administrators who should be able to manage Experience Cloud Login and Self Registration settings. Saving changes in the Configuration tab deploys Custom Metadata directly to the org.
 
 To assign a Permission Set to a User, open the relevant Permission Set, click Manage Assignments and then follow the wizard. Search for ‘guest’ in the All Users list will return a Guest User for each Experience Cloud portal on your org, so ensure you choose the correct user if more than one is available:
 
@@ -72,18 +82,108 @@ To assign a Permission Set to a User, open the relevant Permission Set, click Ma
 
 The Custom Self Registration component runs as the Guest User when accessing it via an Experience Cloud site. The component has been secured so that it runs in a ‘with sharing’ context, but executes queries, and other system methods as needed in a ‘without sharing’ context. Use the **Access Level Mode** field on the Self Registration Settings Custom Metadata record with care - System Mode ignores Field Level/Object Level to the Guest User to run the specified query. User mode will enforce Field Level/Object Level Access as per your org settings. Criteria Based Sharing Rules can be used to share any relevant Accounts, Contacts or Cases with the Guest User to open up further access if needed.
 
+**<u>Using the Configuration Admin App</u>**
+
+From v2.1, you do not need to edit Custom Metadata records manually in Setup. The package includes a Lightning App called **Configurable Self Registration & Login** with a guided **Configuration** tab for managing Login settings, Self Registration settings, authentication modes, per-site overrides, and form field mappings in one place.
+
+**1. Opening the App**
+
+Ensure your user has the **Custom Self Registration & Login Configuration - Internal Access** permission set assigned. Open the Salesforce **App Launcher** and select **Configurable Self Registration & Login**.
+
+The app contains three tabs:
+* **Home** — Displays the Experience Cloud Logging dashboard.
+* **Configuration** — The main admin interface for configuring Login and Self Registration Custom Metadata.
+* **Experience Cloud Logs** — List views of login and self-registration log records.
+
+![admin-app-overview.png](/docs/images/admin-app-overview.png)
+
+**2. Saving and Refreshing**
+
+* **Save** (top right) deploys both the **Login** and **Self Registration** settings records together as a Custom Metadata deployment. A spinner displays while the deployment runs and the page refreshes automatically when the deployment completes (typically within a few seconds).
+* **Refresh** reloads the current configuration from Salesforce and discards any unsaved edits.
+* If you have unsaved edits, a yellow warning banner appears at the top of the page reminding you to click **Save** before navigating away.
+
+> **NOTE:** Field mappings are deployed immediately when you click **Save mapping** inside the Field Mapping modal. Field mappings are also activated/deactivated automatically when changing the object type in a site setting.
+
+**3. Site Section**
+
+Start by choosing the **Portal Name** you want to configure:
+* **All sites (default)** (`ALL`) — Holds the default settings used by ever This configuration is provided as part of the package as a starting point.
+* **Specific Experience Cloud site** — Select a site from the dropdown to view or customise settings for that site only. If the site does not have its own records yet, that site uses the defaults; clicking **Save** creates dedicated Login and Self Registration settings records for that site. Once a site has its own settings record, every setting comes from that record, including any left blank — nothing is taken from the All sites record.
+
+![admin-app-site-and-auth-mode.png](/docs/images/admin-app-site-and-auth-mode.png)
+
+**4. Authentication Mode Section**
+
+Choose how users authenticate on the selected site:
+* **Password** — Standard username/email and password login and registration.
+* **Passwordless (Email)** — Users receive a one-time verification code by email.
+* **Passwordless (SMS)** — Users receive a one-time verification code by SMS (requires the Salesforce Identity Verification Credits add-on licence).
+
+When a passwordless mode is selected, two sub-sections appear:
+* **Passwordless profile** — Select the Customer or Partner Community member profile assigned to newly registered passwordless users. (If no member profiles are found for the selected site, passwordless modes are disabled until a member profile is added in Experience Workspaces > Administration > Members.)
+* **Verification messages** — Configure **Failed Code Verification Message** and **Error Sending Verification Code**. These are saved to both Login and Self Registration.
+
+If Login and Self Registration are currently out of sync (on different modes), a warning banner appears and clicking **Save** aligns both components to the selected mode.
+
+**5. Component Settings Section**
+
+Switch between the **Login** and **Self Registration** tabs to configure each component:
+
+* **Buttons and redirect** — Set **Button Label**, **Portal Redirect**, **Button Waiting Message**, and **Button Awaiting Code Message**.
+* **Logging** — Toggle **Enable Logging** on or off for the selected component.
+* **Record matching and creation** *(Self Registration tab only)*:
+  * Choose the registration model: **Person Account** (shown only if Person Accounts are enabled in your org) or **Business Account / Contact**.
+  * Enter your **Custom Query** and choose **Access Level Mode** (`User` or `System`).
+  * Toggle **Send Email Confirmation** on or off.
+  * Optionally configure **Email Domain Validator Class** (enter `BlockedEmailDomainValidator` to use the packaged validator, or your own Apex class implementing the `EmailDomainValidator` interface) and **Blocked Email Domains** (one domain per line or comma-separated, e.g. `gmail.com, hotmail.com`).
+  * Toggle **Create Record If Not Found** on to create a new record when the query finds no match, then choose either a **Parent Account** (Contact model) or **Person Account Record Type** (Person Account model).
+* **Error messages** — Customise all user-facing error messages for Login or Self Registration.
+
+![admin-app-self-reg-settings.png](/docs/images/admin-app-self-reg-settings.png)
+
+**6. Field Mappings Section & Modal**
+
+The **Field mappings** section displays a table of form fields for the selected component, automatically filtered to the active authentication mode (along with any non-mode-specific custom fields). A site shows its own mappings, plus the All sites mappings for any Field API Name it has no mapping for. A site mapping uses only the values saved on it, including any left blank. Saving an authentication mode activates the mappings that mode needs and deactivates the selected portal's own mode-specific mappings that it does not use. All sites mappings are only deactivated when saving All sites.
+
+* Click **New mapping** to add a new form field.
+* Use the row action menu on any row:
+  * **Edit** — Modify an existing mapping.
+  * **Override for this site** — Shown when viewing a specific site and a field is currently inherited from the default package settings (all sites). Creates a site-specific copy of that mapping so you can customise it without affecting other sites. The copy replaces the All sites mapping on that site.
+  * **System mapping** — Built-in fields required for core functionality (such as passwordless identifier fields) are read-only and cannot be edited.
+
+**Setting allowing override:**
+![admin-app-field-mappings-table.png](/docs/images/admin-app-field-mappings-table.png)
+
+**System mapping, no edits allowed:**
+![admin-app-field-mappings-table2.png](/docs/images/admin-app-field-mappings-table2.png)
+
+**Overridden setting, showing edit action:**
+![admin-app-field-mappings-table3.png](/docs/images/admin-app-field-mappings-table3.png)
+
+The **Field Mapping** modal is organised into three collapsible sections:
+* **Field configuration** — Label, Developer Name, Active toggle, Portal API Name (set automatically from the Site selector), Display Order, Field API Name, Field Type, Field Label Variant, Field Label, Field Placeholder, Field Help Text, Allow Auto Complete, Date Style (for date/datetime fields), and Picklist Options JSON (for picklist fields).
+* **Validation** — Required & Required Message, Validation REGEX & Regex Message, **Validate Email Domain** & **Email Domain Validation Message** (Self Registration only), Min/Max Characters & messages, and Minimum/Maximum Value & messages.
+* **Icons and CSS** — **Field Class**, Show Icon toggle, SLDS 2 utility **Icon Name** and **Toggle Icon Name** picklists, **Toggle Type**, and **Icon Position** (Left, Right or Custom). **Parent Class** and **Icon Class** are set automatically from Field Label Variant and Icon Position. Choose **Custom** to enter them yourself. **Add top spacing** appears for the label-hidden variant.
+
+Click **Save mapping** to deploy the field mapping immediately.
+
+![admin-app-field-mapping-modal.png](/docs/images/admin-app-field-mapping-modal.png)
+
 **<u>Custom Experience Cloud Setting records</u>**
 
 Behavioural settings for both components live on the **Custom Experience Cloud Setting** Custom Metadata Type. Setup > Custom Metadata Types > Custom Experience Cloud Setting > Manage Records. Two records are included with the package:
 
-| Record label | Developer name | Type | Used by |
-| :--- | :--- | :--- | :--- |
-| Login Logging | `Login_Logging` | Login | SF Labs: Custom Login |
-| Self Registration Logging | `Self_Registration_Logging` | Self Registration | SF Labs: Custom Self Registration |
+| Record label | Developer name | Type | Portal Name | Used by |
+| :--- | :--- | :--- | :--- | :--- |
+| Login Logging | `Login_Logging` | Login | `ALL` | SF Labs: Custom Login |
+| Self Registration Logging | `Self_Registration_Logging` | Self Registration | `ALL` | SF Labs: Custom Self Registration |
 
 NOTE: The Developer Name is *_Logging, due to historic releases it cannot be removed and so was just re-used by changing the label.
 
-The components load settings from the record that matches both **Type** and **Developer Name** (`Login` / `Login_Logging`, and `Self Registration` / `Self_Registration_Logging`). Changes to these records take effect without republishing the site.
+Each component loads the record whose **Type** matches and whose **Portal Name** is the Site API Name of the current site. If the site has no record of its own, the component uses the `ALL` record for that Type, which is how the packaged records work out of the box. A blank Portal Name is treated as `ALL`. Portal Name uses the same value as **Portal API Name** on the field mapping records. To give a site its own settings, choose the site in the **Site** section of the configuration app and Save; the app creates a Login and a Self Registration record for that site, starting from the `ALL` values. Changes to these records take effect without republishing the site.
+
+You should not need to use this screen directly. It is recommended to use the admin app which gives much clearer guidance on which fields to populate when, and how.
 
 ![image10.png](/docs/images/image10.png)
 
@@ -105,6 +205,9 @@ Edit the **Self Registration Settings** record. Fields are grouped below to matc
   * **Object Create Type:** If the above setting is set to TRUE, set whether the component should create a Contact or Person Account. Note that Person Accounts must be switched on and configured before you can use this functionality otherwise you will experience all kinds of weird behaviour!
   * **Account Id:** If the “**Object Create Type**” setting is set to Contacts, then set the Account Id of an existing Account to link a Contact to. This ensures that visibility can be enforced for any Contacts that have self registered.
   * **Person Account Record Type:** If the “**Object Create Type**” setting is set to Person Accounts, then set the Developer Name of the Person Account Record Type in your Org. Person Accounts must already be enabled in the org for this option to be configured successfully.
+* **Email Domain Validation**
+  * **Email Domain Validator Class:** Optional Apex class implementing the global `EmailDomainValidator` interface. Enter `BlockedEmailDomainValidator` to use the packaged validator, or provide your own custom class name. Leave blank to skip email domain validation. If you are creating a custom class, remember to grant the site Guest User access to it via the provided Permission Sets.
+  * **Blocked Email Domains:** Required when using `BlockedEmailDomainValidator`. Enter one domain per line or separated by commas (for example `gmail.com, hotmail.com, yahoo.com`). Subdomains of listed domains are also rejected. To display a custom error message, enable **Validate Email Domain** and set **Email Domain Validation Message** on the relevant field mapping(s) in Custom Registration Configuration.
 * **Error Handling**
   * **Password Match Error:** When registering, if the Password and Confirm Password fields do not match then this message is displayed.
   * **Username Taken Message:** If the username chosen when registering is already taken, then display this message.
@@ -193,6 +296,23 @@ When **Send Email Confirmation** is enabled on the Self Registration Settings re
 
 Switch this feature off if you plan to use some other tool for successful registration. For example, you may wish to use Marketing Cloud and add new registered users to a specific journey rather than relying on standard templates.
 
+**<u>Email Domain Validation</u>**
+
+Self Registration supports validating submitted email domains (for example, to block free webmail providers such as `gmail.com` or `hotmail.com`). Configuring this feature requires two steps — enabling it at the site level, and then enabling it on the relevant field mapping(s):
+
+1. **Enable at the site level (Self Registration Settings):**
+   * In the **Configurable Self Registration & Login** app, select **All sites (default)** or your specific Experience Cloud site in the **Site** section, then open the **Self Registration** tab.
+   * Under **Record matching and creation**, set **Email Domain Validator Class** to `BlockedEmailDomainValidator` (to use the packaged validator) or the name of your own Apex class implementing the global `EmailDomainValidator` interface. If you use a custom class, ensure the site Guest User has access to it via Permission Sets.
+   * Enter the domains to reject in **Blocked Email Domains** (one domain per line or separated by commas, e.g. `gmail.com, hotmail.com, yahoo.com`). Subdomains of listed domains are also rejected.
+   * Click **Save** to deploy the site settings.
+2. **Enable on the field mapping and set the error message:**
+   * In the **Field mappings** table for Self Registration, edit the field you want to validate (typically `Email` or `PersonEmail`, though any field can be validated). If you are configuring a specific site and the field is currently inherited from `ALL`, choose **Override for this site** first.
+   * Open the **Validation** section of the Field Mapping modal.
+   * Turn on **Validate Email Domain** and enter the **Email Domain Validation Message** that should be shown to the user if the validator rejects the submitted value.
+   * Click **Save mapping** to deploy the field mapping.
+
+> **NOTE:** If configuring manually in Setup instead of the Configuration Admin App, set **Email Domain Validator Class** and **Blocked Email Domains** on the **Custom Experience Cloud Setting** (Self Registration) record, and tick **Validate Email Domain** and populate **Email Domain Validation Message** on the relevant **Custom Registration Configuration** record(s).
+
 **Configuring Form Fields on the Self Registration Form**
 
 By default, there are number of fields available in Custom Metadata that can be configured. Different fields are required dependent on the configuration of the form. The form will show the following standard fields once installed:
@@ -257,6 +377,8 @@ Start by creating a new Custom Field on the Contact or Account object from Setup
 
 * **Field Validation Regex:** Choose the required format of data entered into the field during registration.
 * **Field REGEX Message:** This is the error message displayed if the Field Validation Regex is not met or the field is set to required and has not been populated.
+* **Validate Email Domain:** Tick to validate the value entered in this field using the **Email Domain Validator Class** configured on the site's Self Registration Settings record. Works for any field, not only `Email`.
+* **Email Domain Validation Message:** This message is displayed when **Validate Email Domain** is enabled and the validator class rejects the submitted value.
 * **Field Required:** Choose whether the field must be populated to submit the registration form.
 * **Field Required Message:** This message is displayed when the field is required, and the user navigates away from the field when it is empty.
 * **Field Min Characters:** Specify the minimum length of a field on the registration form
@@ -408,7 +530,7 @@ The Self Registration and Login components allow the configuration of icons that
 
 **<u>Self Registration classes</u>**
 
-The following table documents the Custom Metadata configuration needed to display an icon in the specified position. Also set Show Field Icon to TRUE, and set an Icon Name to a valid SLDS utility icon e.g. “utility:email”.
+In the admin app, set **Icon Position** to Left or Right and the matching classes are filled in from the field's Field Label Variant. The following table shows the classes that are set, for reference only, in case you need to override them in your Experience Cloud Site or set them directly in the Custom Metadata.
 
 | Label Variant | Desired Icon Position | Field Parent Class | Icon Class |
 | :--- | :--- | :--- | :--- |
@@ -416,7 +538,7 @@ The following table documents the Custom Metadata configuration needed to displa
 | Standard | Right | slds-input-has-icon_right | input-icon-label-shown-right |
 | Inline | Left | slds-input-has-icon_left | input-icon-label-inline-left |
 | Inline | Right | slds-input-has-icon_right | input-icon-label-inline-right |
-| Hidden | Left | slds-input-has-icon_left | Input-icon-label-hidden-left |
+| Hidden | Left | slds-input-has-icon_left | input-icon-label-hidden-left |
 | Hidden | Right | slds-input-has-icon_right | input-icon-label-hidden-right |
 
 A Field Parent Class is needed to add padding around the field’s icon to stop typed text overlaying the icon.
@@ -433,14 +555,14 @@ Similar to the Self Registration component, the Username and Password fields can
 | Standard | Right | slds-input-has-icon_right | input-icon-label-shown-right |
 | Inline | Left | slds-input-has-icon_left | input-icon-label-inline-left |
 | Inline | Right | slds-input-has-icon_right | input-icon-label-inline-right |
-| Hidden | Left | slds-input-has-icon_left | Input-icon-label-hidden-left |
+| Hidden | Left | slds-input-has-icon_left | input-icon-label-hidden-left |
 | Hidden | Right | slds-input-has-icon_right | input-icon-label-hidden-right |
 
 For the Password Field, there can be two possible icons which show or hide the password value typed. Use **Field Icon Name** (show) and **Field Toggle Icon Name** (hide) on the Password Custom Login Configuration record.
 
 As per the Self Registration component, the **Field Parent Class** is needed to add padding around the field’s icon to stop typed text overlaying the icon.
 
-In addition to the Icon Class, you can use the class “top” for the Hidden variants above to place padding between each of the fields when no label is displayed.
+In addition to the Icon Class, you can use the class “top” for the Hidden variants above to place padding between each of the fields when no label is displayed. This is also applied to icon positions within the field element.
 
 Further styling can be configured via the Experience Builder CSS Override feature. However, this document does not cover that in detail. Refer to the Salesforce help for more information.
 
@@ -492,7 +614,7 @@ The **Experience Cloud Logging** dashboard is installed with the package and is 
 * **Logs by Type & Component (Last 30 Days)** — matrix of component vs Error/Information.
 * **Missing Related Records (Last 30 Days)** — logs with no User, Account, or Contact. Useful for failed registrations that never created a person, or logins that never resolved a user.
 
-Outcome values include: Login Success, Login Failed, Registration Success, Username Exists, Username Not Found, Invalid Password, User Frozen, Password Lockout, Password Validation Failed, Record Create Failed, User Create Failed, Record Delete Failed, Query Error, Configuration Error, No Record Found, Multiple Records Found, Verification Sent, Verification Send Failed, Verification Failed, Verification Success.
+Outcome values include: Login Success, Login Failed, Registration Success, Username Exists, Username Not Found, Invalid Password, User Frozen, Password Lockout, Password Validation Failed, Record Create Failed, User Create Failed, Query Error, Configuration Error, No Record Found, Multiple Records Found, Verification Sent, Verification Send Failed, Verification Failed, Verification Success.
 
 **Expected Errors:**
 

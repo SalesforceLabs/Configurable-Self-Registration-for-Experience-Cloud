@@ -10,6 +10,7 @@
 import {LightningElement, track, wire} from 'lwc';
 import {CurrentPageReference} from 'lightning/navigation';
 import registerUser from '@salesforce/apex/SiteRegistrationController.registerUser';
+import checkEmailDomain from '@salesforce/apex/SiteRegistrationController.checkEmailDomain';
 import verifyUser from '@salesforce/apex/SiteUtilities.verifyUser';
 import getCustomConfiguration from '@salesforce/apex/SiteUtilities.getCustomConfiguration';
 import getDisplaySettings from '@salesforce/apex/SiteUtilities.getDisplaySettings';
@@ -25,6 +26,7 @@ export default class CustomSelfRegistrationCmdt extends LightningElement {
     displaySettings = {}; //Button labels and the password match message, loaded from the Self Registration Logging record.
 
     results = null; //Results for custom configuration search
+    emailDomainFieldNames = new Set(); //Field API Names whose mapping has Validate Email Domain ticked. Only these are checked against the email domain validator.
     @track formInputs = {}; //Form values submitted.
 
     buttonLabel;
@@ -78,13 +80,21 @@ export default class CustomSelfRegistrationCmdt extends LightningElement {
 
     renderedCallback() {
         //Add keypress "enter" listener to the last element on the page to allow for submitting the form with the keyboard
-        if(this.template.querySelector('lightning-input[data-last=true]')) {
-            this.template.querySelector('lightning-input[data-last=true]').addEventListener("keydown", (e) => {this.handleEnter(e)});
+        if(!this._enterBound) {
+            const lastInput = this.template.querySelector('lightning-input[data-last=true]');
+            if(lastInput) {
+                this._enterBound = true;
+                lastInput.addEventListener("keydown", (e) => {this.handleEnter(e)});
+            }
         }
 
         //Add keypress "enter" listener to the verification code field to allow for submitting the form with the keyboard, this is the last field when in passwordless mode.
-        if(this.template.querySelector('lightning-input[data-id=verificationCode]')) {
-            this.template.querySelector('lightning-input[data-id=verificationCode]').addEventListener("keydown", (e) => {this.handleEnter(e)});
+        if(!this._verificationEnterBound) {
+            const verificationInput = this.template.querySelector('lightning-input[data-id=verificationCode]');
+            if(verificationInput) {
+                this._verificationEnterBound = true;
+                verificationInput.addEventListener("keydown", (e) => {this.handleEnter(e)});
+            }
         }
 
         //Dispatch a change event on the Id field so it is submitted back to Salesforce.
@@ -112,6 +122,7 @@ export default class CustomSelfRegistrationCmdt extends LightningElement {
             const fields = JSON.parse(result);
             this._prepareFieldIcons(fields);
             this.results = fields;
+            this.emailDomainFieldNames = new Set(fields.filter(field => field.validateEmailDomain).map(field => field.fieldName));
             for (let i = 0; i < this.results.length; i++) {  //Ensure that all fields are submitted, even if there are blank values.
                 this.formInputs[this.results[i].fieldName] = this.results[i].fieldType == 'checkbox' ? this.results[i].fieldChecked : this.results[i].fieldValue;
             }
@@ -181,6 +192,8 @@ export default class CustomSelfRegistrationCmdt extends LightningElement {
                 confirmPasswordCmp.reportValidity();
             }
         }
+
+        this._applyEmailDomainValidity(event.target);
     }
 
     handleEnter(event){
@@ -195,12 +208,22 @@ export default class CustomSelfRegistrationCmdt extends LightningElement {
         this.isButtonDisabled = buttonState;
     }
 
-    handleSignUpClick(event) {
+    async handleSignUpClick(event) {
+        if(this.isButtonDisabled) {
+            return;
+        }
 
         this._resetServerError();
 
         if(this._areAllInputFieldsValid()) {
             this.handleSubmit(true, this.displaySettings.buttonWaitingMessage, true);
+
+            const emailAccepted = await this._rejectDisallowedEmailDomains();
+            if(!emailAccepted) {
+                this.handleSubmit(false, this.displaySettings.buttonLabel, false);
+                event.preventDefault();
+                return;
+            }
 
             // Prefer Experience Cloud startURL (or startUrl) so deep links resume after registration; Apex validates and falls back to Portal Redirect.
             const startUrl = this._getStartUrl();
@@ -212,7 +235,7 @@ export default class CustomSelfRegistrationCmdt extends LightningElement {
                     this.registerResults = JSON.parse(result);
                     this.parsedRegisterResults = Object.values(this.registerResults.registerResult);
                     this.pageUrl = this.parsedRegisterResults[0].pageUrl;
-                    window.location.href = this.pageUrl;
+                    this._redirectIfSafe(this.pageUrl);
                 }).catch((error) => {
                     this.handleSubmit(false, this.displaySettings.buttonAwaitingCodeMessage, false);
                     this._setServerError(error.body.message);
@@ -232,7 +255,7 @@ export default class CustomSelfRegistrationCmdt extends LightningElement {
                         this.handleSubmit(false, this.displaySettings.buttonAwaitingCodeMessage, false);
                     }
                     else { //Standard username/password registration.
-                        window.location.href = this.pageUrl;
+                        this._redirectIfSafe(this.pageUrl);
                     }
                 }).catch((error) => {
                     this.handleSubmit(false, this.displaySettings.buttonLabel, false);
@@ -244,6 +267,47 @@ export default class CustomSelfRegistrationCmdt extends LightningElement {
             this.handleSubmit(false, this.displaySettings.buttonLabel, false);
             event.preventDefault();
         }
+    }
+
+    //True when the input's mapping has Validate Email Domain ticked. The mapping decides this, not the field type or name.
+    _isValidatedEmailField(input) {
+        return Boolean(input && this.emailDomainFieldNames.has(input.dataset.id));
+    }
+
+    //Shows the mapping's Regex Message when the configured Apex class rejects the value. Does nothing when no class is configured.
+    async _applyEmailDomainValidity(input) {
+        if(!this.displaySettings.emailDomainCheckEnabled || !this._isValidatedEmailField(input)) {
+            return true;
+        }
+        if(!input.value) {
+            input.setCustomValidity('');
+            return true;
+        }
+
+        try {
+            const message = await checkEmailDomain({emailAddress: input.value, fieldName: input.dataset.id});
+            input.setCustomValidity(message || '');
+            input.reportValidity();
+            return !message;
+        }
+        catch(error) {
+            this._setServerError(error.body ? error.body.message : 'There was a problem validating the email address. Please try again later.');
+            return false;
+        }
+    }
+
+    async _rejectDisallowedEmailDomains() {
+        if(!this.displaySettings.emailDomainCheckEnabled) {
+            return true;
+        }
+
+        const emailInputs = [...this.template.querySelectorAll('lightning-input:not(.slds-hide)')].filter(input => this._isValidatedEmailField(input));
+        let accepted = true;
+        for(const input of emailInputs) {
+            const inputAccepted = await this._applyEmailDomainValidity(input);
+            accepted = accepted && inputAccepted;
+        }
+        return accepted;
     }
 
     _prepareFieldIcons(fields) {
@@ -266,5 +330,41 @@ export default class CustomSelfRegistrationCmdt extends LightningElement {
             return null;
         }
         return this.urlParameters.startURL || this.urlParameters.startUrl || null;
+    }
+
+    _isSafeRedirectUrl(url) {
+        if(!url || typeof url !== 'string') {
+            return false;
+        }
+        try {
+            const parsed = new URL(url, window.location.origin);
+            return parsed.protocol === 'https:' && this._allowedOrigins().includes(parsed.origin);
+        }
+        catch(e) {
+            return false;
+        }
+    }
+
+    //The page origin, plus the site origin from Apex in case the site is served on more than one domain.
+    _allowedOrigins() {
+        const origins = [window.location.origin];
+        try {
+            if(this.displaySettings.siteBaseUrl) {
+                origins.push(new URL(this.displaySettings.siteBaseUrl).origin);
+            }
+        }
+        catch(e) {
+            //Ignore a malformed base URL and fall back to the page origin.
+        }
+        return origins;
+    }
+
+    _redirectIfSafe(url) {
+        if(this._isSafeRedirectUrl(url)) {
+            window.location.href = url;
+            return;
+        }
+        this.handleSubmit(false, this.displaySettings.buttonLabel, false);
+        this._setServerError('There was a problem completing your request. Please try again later.');
     }
 }

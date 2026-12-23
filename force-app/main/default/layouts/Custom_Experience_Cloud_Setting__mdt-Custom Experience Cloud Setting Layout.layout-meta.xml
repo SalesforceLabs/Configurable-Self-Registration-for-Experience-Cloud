@@ -18,6 +18,10 @@
                 <behavior>Required</behavior>
                 <field>Type__c</field>
             </layoutItems>
+            <layoutItems>
+                <behavior>Edit</behavior>
+                <field>Portal_Name__c</field>
+            </layoutItems>
         </layoutColumns>
         <layoutColumns>
             <layoutItems>
@@ -120,6 +124,14 @@
             <layoutItems>
                 <behavior>Edit</behavior>
                 <field>Send_Email_Confirmation__c</field>
+            </layoutItems>
+            <layoutItems>
+                <behavior>Edit</behavior>
+                <field>Email_Domain_Validator_Class__c</field>
+            </layoutItems>
+            <layoutItems>
+                <behavior>Edit</behavior>
+                <field>Blocked_Email_Domains__c</field>
             </layoutItems>
         </layoutColumns>
         <layoutColumns>

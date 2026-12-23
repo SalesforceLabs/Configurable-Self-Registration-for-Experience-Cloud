@@ -7,12 +7,12 @@
 
 import {LightningElement, track} from 'lwc';
 import {ShowToastEvent} from 'lightning/platformShowToastEvent';
+import LightningConfirm from 'lightning/confirm';
 import {subscribe, unsubscribe, onError} from 'lightning/empApi';
 import getAdminContext from '@salesforce/apex/CmdtConfigurationController.getAdminContext';
 import getConfiguration from '@salesforce/apex/CmdtConfigurationController.getConfiguration';
-import saveComponentSettings from '@salesforce/apex/CmdtConfigurationController.saveComponentSettings';
+import saveAllSettings from '@salesforce/apex/CmdtConfigurationController.saveAllSettings';
 import saveMapping from '@salesforce/apex/CmdtConfigurationController.saveMapping';
-import switchAuthenticationMode from '@salesforce/apex/CmdtConfigurationController.switchAuthenticationMode';
 import getMemberProfilesForSite from '@salesforce/apex/CmdtConfigurationController.getMemberProfilesForSite';
 
 const LOGIN = 'Login';
@@ -22,6 +22,7 @@ const MODE_PASSWORDLESS_EMAIL = 'passwordless-email';
 const MODE_PASSWORDLESS_SMS = 'passwordless-sms';
 const MODEL_PERSON_ACCOUNT = 'Person Account';
 const MODEL_CONTACT = 'Contact';
+const ALL_PORTALS = 'ALL';
 const DEFAULT_PERSON_ACCOUNT_QUERY = 'SELECT Id,PersonEmail FROM Account WHERE PersonEmail = :Email LIMIT 1';
 const DEFAULT_CONTACT_QUERY = 'SELECT Id,Email,AccountId FROM Contact WHERE Email = :Email LIMIT 1';
 const PACKAGED_CONTACT_QUERY = 'SELECT Id,AccountId FROM Contact WHERE Email = :Email LIMIT 1';
@@ -32,6 +33,185 @@ const DEPLOY_STATUS_SUCCEEDED = 'Succeeded';
 const MAPPING_ACTIONS = [
     {label: 'Edit', name: 'edit'}
 ];
+const OVERRIDE_ACTIONS = [
+    {label: 'Override for this site', name: 'override'}
+];
+const READ_ONLY_ACTIONS = [
+    {label: 'System mapping', name: 'readonly', disabled: true}
+];
+
+const PAIRED_REQUIRED_FIELDS = {
+    fieldRequired: 'fieldRequiredMessage',
+    fieldValidationRegex: 'fieldMessage',
+    validateEmailDomain: 'emailDomainValidationMessage',
+    fieldMinLength: 'fieldMessageTooShort',
+    fieldMaxLength: 'fieldMessageTooLong',
+    minimumValue: 'fieldUnderMinimumRangeMessage',
+    maximumValue: 'fieldOverMaximumRangeMessage',
+    fieldShowIcon: 'fieldIconName'
+};
+
+const SLDS2_UTILITY_ICONS = [
+    'utility:add',
+    'utility:alert',
+    'utility:announcement',
+    'utility:answer',
+    'utility:apps',
+    'utility:attach',
+    'utility:ban',
+    'utility:bookmark',
+    'utility:building',
+    'utility:call',
+    'utility:cases',
+    'utility:chat',
+    'utility:check',
+    'utility:chevrondown',
+    'utility:chevronleft',
+    'utility:chevronright',
+    'utility:chevronup',
+    'utility:clear',
+    'utility:clock',
+    'utility:close',
+    'utility:company',
+    'utility:copy',
+    'utility:date_input',
+    'utility:date_time',
+    'utility:delete',
+    'utility:desktop',
+    'utility:download',
+    'utility:edit',
+    'utility:email',
+    'utility:error',
+    'utility:event',
+    'utility:favorite',
+    'utility:file',
+    'utility:filter',
+    'utility:filterList',
+    'utility:groups',
+    'utility:help',
+    'utility:hide',
+    'utility:home',
+    'utility:identity',
+    'utility:image',
+    'utility:info',
+    'utility:info_alt',
+    'utility:key',
+    'utility:knowledge_base',
+    'utility:link',
+    'utility:list',
+    'utility:location',
+    'utility:lock',
+    'utility:logout',
+    'utility:magicwand',
+    'utility:mobile_devices',
+    'utility:moneybag',
+    'utility:new',
+    'utility:note',
+    'utility:notification',
+    'utility:number_input',
+    'utility:open',
+    'utility:page',
+    'utility:password',
+    'utility:people',
+    'utility:phone_portrait',
+    'utility:photo',
+    'utility:pin',
+    'utility:preview',
+    'utility:priority',
+    'utility:privacy',
+    'utility:question',
+    'utility:record',
+    'utility:refresh',
+    'utility:reply',
+    'utility:reset_password',
+    'utility:ribbon',
+    'utility:save',
+    'utility:search',
+    'utility:send',
+    'utility:settings',
+    'utility:share',
+    'utility:shield',
+    'utility:sms',
+    'utility:success',
+    'utility:sync',
+    'utility:text',
+    'utility:touch_action',
+    'utility:unlock',
+    'utility:upload',
+    'utility:user',
+    'utility:user_role',
+    'utility:verified',
+    'utility:warning',
+    'utility:world',
+    'utility:zoomin',
+    'utility:zoomout'
+].map((icon) => ({label: icon, value: icon}));
+
+const NONE_OPTION = {label: '-- None --', value: ''};
+const ICON_POSITION_LEFT = 'left';
+const ICON_POSITION_RIGHT = 'right';
+const ICON_POSITION_CUSTOM = 'custom';
+const ICON_POSITION_OPTIONS = [
+    NONE_OPTION,
+    {label: 'Left', value: ICON_POSITION_LEFT},
+    {label: 'Right', value: ICON_POSITION_RIGHT},
+    {label: 'Custom', value: ICON_POSITION_CUSTOM}
+];
+const LABEL_VARIANT_HIDDEN = 'label-hidden';
+// Icon class suffix for each Field Label Variant, matching the input-icon-label-* classes in the Self Registration and Login components.
+const ICON_CLASS_SEGMENTS = {
+    standard: 'shown',
+    'label-inline': 'inline',
+    'label-hidden': 'hidden'
+};
+
+/**
+ * Returns the Parent Class and Icon Class for a Left or Right icon position, or null when the position is Custom.
+ */
+function buildIconClasses(labelVariant, iconPosition) {
+    if (iconPosition !== ICON_POSITION_LEFT && iconPosition !== ICON_POSITION_RIGHT) {
+        return null;
+    }
+    const segment = ICON_CLASS_SEGMENTS[labelVariant] || ICON_CLASS_SEGMENTS.standard;
+    return {
+        fieldParentClass: 'slds-input-has-icon_' + iconPosition,
+        fieldIconClass: 'input-icon-label-' + segment + '-' + iconPosition
+    };
+}
+
+function sortedClassTokens(value) {
+    return String(value || '').trim().split(/\s+/).filter(Boolean).sort().join(' ');
+}
+
+function syncFieldClassTop(fieldClass, shouldHaveTop) {
+    const raw = String(fieldClass || '');
+    const tokens = raw.trim().split(/\s+/).filter(Boolean);
+    const hasTop = tokens.includes('top');
+    if (shouldHaveTop === hasTop) {
+        return raw;
+    }
+    return shouldHaveTop
+        ? [...tokens, 'top'].join(' ')
+        : tokens.filter((token) => token !== 'top').join(' ');
+}
+
+/**
+ * Works out the icon position from the saved classes so existing mappings open with the matching Left or Right
+ * choice. Anything that does not exactly match a preset is treated as Custom so hand-written classes are kept.
+ */
+function inferIconSettings(mapping) {
+    const parentClass = String(mapping.fieldParentClass || '').trim();
+    const iconClass = String(mapping.fieldIconClass || '').trim();
+    if (!parentClass && !iconClass) {
+        return {iconPosition: ''};
+    }
+    const match = [ICON_POSITION_LEFT, ICON_POSITION_RIGHT].find((position) => {
+        const expected = buildIconClasses(mapping.fieldLabelVariant, position);
+        return sortedClassTokens(expected.fieldParentClass) === sortedClassTokens(parentClass)
+            && expected.fieldIconClass === iconClass;
+    });
+    return {iconPosition: match || ICON_POSITION_CUSTOM};
+}
 
 const EMPTY_MAPPING = {
     developerName: '',
@@ -52,12 +232,16 @@ const EMPTY_MAPPING = {
     fieldIconName: '',
     fieldIconClass: '',
     fieldParentClass: '',
+    // UI-only: drives Parent Class and Icon Class, and is not saved to the mapping.
+    iconPosition: '',
     fieldToggleIconName: '',
-    fieldToggleType: 'text',
+    fieldToggleType: '',
     fieldRequired: false,
     fieldRequiredMessage: '',
     fieldValidationRegex: '',
     fieldMessage: '',
+    validateEmailDomain: false,
+    emailDomainValidationMessage: '',
     fieldMinLength: null,
     fieldMessageTooShort: '',
     fieldMaxLength: null,
@@ -84,15 +268,17 @@ export default class CmdtConfigurationAdmin extends LightningElement {
     @track draftMapping = {...EMPTY_MAPPING};
     showMappingModal = false;
     isNewMapping = false;
-    showModeModal = false;
     isLoadingProfiles = false;
-    draftSiteNetworkId = '';
+    selectedPortal = ALL_PORTALS;
     draftProfileId = '';
     draftFailedCodeMessage = '';
     draftSendCodeError = '';
     modesOutOfSync = false;
     @track modeProfileOptions = [];
-    activeSettingsSection = ['buttons', 'matching'];
+    activeSections = ['site', 'authentication', 'settings'];
+    passwordlessSections = ['passwordlessProfile'];
+    activeSettingsSection = ['buttons', 'matching', 'mappings'];
+    savedSnapshot;
     pendingJobId;
     deploySubscription;
     deployTimeoutId;
@@ -133,14 +319,10 @@ export default class CmdtConfigurationAdmin extends LightningElement {
         try {
             this.context = await getAdminContext();
             await this._subscribeToDeployEvents();
-            const [selfReg, login] = await Promise.all([
-                getConfiguration({componentType: SELF_REG}),
-                getConfiguration({componentType: LOGIN})
-            ]);
-            this._storeState(SELF_REG, selfReg);
-            this._storeState(LOGIN, login);
-            this._applyState(this.selectedComponent);
-            this._syncSelectedModeFromSaved();
+            if (!this.portalOptions.some((option) => option.value === this.selectedPortal)) {
+                this.selectedPortal = ALL_PORTALS;
+            }
+            await this._loadPortalConfiguration();
         } catch (error) {
             this.errorMessage = this._errorMessage(error, 'Unable to load the configuration utility.');
         } finally {
@@ -149,9 +331,23 @@ export default class CmdtConfigurationAdmin extends LightningElement {
         }
     }
 
+    async _loadPortalConfiguration() {
+        const [selfReg, login] = await Promise.all([
+            getConfiguration({componentType: SELF_REG, portalName: this.selectedPortal}),
+            getConfiguration({componentType: LOGIN, portalName: this.selectedPortal})
+        ]);
+        this._storeState(SELF_REG, selfReg);
+        this._storeState(LOGIN, login);
+        this._applyState(this.selectedComponent);
+        this._syncSelectedModeFromSaved();
+        this._resetAuthenticationDrafts();
+        this._captureSnapshot();
+        this._loadProfilesForSite(this.selectedPortalNetworkId);
+    }
+
     async loadConfiguration(componentType) {
         const typeToLoad = componentType || this.selectedComponent;
-        const configuration = await getConfiguration({componentType: typeToLoad});
+        const configuration = await getConfiguration({componentType: typeToLoad, portalName: this.selectedPortal});
         this._storeState(typeToLoad, configuration);
         if (typeToLoad === this.selectedComponent) {
             this._applyState(typeToLoad);
@@ -159,8 +355,9 @@ export default class CmdtConfigurationAdmin extends LightningElement {
     }
 
     _storeState(componentType, configuration) {
+        const settings = configuration.settings ? {...configuration.settings} : {};
         const state = {
-            settings: configuration.settings ? {...configuration.settings} : {},
+            settings: componentType === SELF_REG ? this._alignRegistrationModelWithOrg(settings) : settings,
             mappings: (configuration.mappings || []).map((mapping) => ({
                 ...mapping,
                 rowKey: componentType + ':' + (mapping.id || mapping.developerName)
@@ -179,10 +376,19 @@ export default class CmdtConfigurationAdmin extends LightningElement {
         this.settings = {...state.settings};
         this.mappings = [...state.mappings];
         this.authenticationMode = state.authenticationMode;
-        if (componentType === SELF_REG) {
-            this._alignRegistrationModelWithOrg();
-        }
         this.needsInputSync = true;
+    }
+
+    // Edits to the component that is not on screen would be lost when the tabs are swapped, so the
+    // in-progress values are pushed back onto the stored state before the other component is shown.
+    _stashActiveComponent() {
+        const state = this.isLogin ? this.loginState : this.selfRegState;
+        const stashed = {...state, settings: {...this.settings}};
+        if (this.isLogin) {
+            this.loginState = stashed;
+        } else {
+            this.selfRegState = stashed;
+        }
     }
 
     // Inputs the user has edited hold their own value, so they keep showing the old text after a reload
@@ -202,47 +408,45 @@ export default class CmdtConfigurationAdmin extends LightningElement {
         });
     }
 
-    _alignRegistrationModelWithOrg() {
-        if (!this.personAccountsEnabled) {
-            this._ensureContactRegistrationModel();
-            return;
-        }
-        this._ensureDefaultPersonAccountModel();
+    _alignRegistrationModelWithOrg(settings) {
+        return this.personAccountsEnabled
+            ? this._ensureDefaultPersonAccountModel(settings)
+            : this._ensureContactRegistrationModel(settings);
     }
 
-    _ensureContactRegistrationModel() {
-        if (this.settings.objectCreateType === MODEL_CONTACT) {
+    _ensureContactRegistrationModel(settings) {
+        if (settings.objectCreateType === MODEL_CONTACT) {
             this.registrationModelAutoSwitchedToContact = false;
-            return;
+            return settings;
         }
 
-        const wasPersonAccount = this.settings.objectCreateType === MODEL_PERSON_ACCOUNT;
-        const normalisedQuery = this._normaliseQuery(this.settings.customQuery);
+        const wasPersonAccount = settings.objectCreateType === MODEL_PERSON_ACCOUNT;
+        const normalisedQuery = this._normaliseQuery(settings.customQuery);
         const nextQuery = !normalisedQuery || this._isDefaultPersonAccountQuery(normalisedQuery)
             ? DEFAULT_CONTACT_QUERY
-            : this.settings.customQuery;
+            : settings.customQuery;
 
-        this.settings = {
-            ...this.settings,
+        this.registrationModelAutoSwitchedToContact = wasPersonAccount;
+        return {
+            ...settings,
             objectCreateType: MODEL_CONTACT,
             customQuery: nextQuery
         };
-        this.registrationModelAutoSwitchedToContact = wasPersonAccount;
     }
 
-    _ensureDefaultPersonAccountModel() {
+    _ensureDefaultPersonAccountModel(settings) {
         this.registrationModelAutoSwitchedToContact = false;
-        if (this.settings.objectCreateType === MODEL_PERSON_ACCOUNT || this.settings.objectCreateType === MODEL_CONTACT) {
-            return;
+        if (settings.objectCreateType === MODEL_PERSON_ACCOUNT || settings.objectCreateType === MODEL_CONTACT) {
+            return settings;
         }
 
-        const normalisedQuery = this._normaliseQuery(this.settings.customQuery);
+        const normalisedQuery = this._normaliseQuery(settings.customQuery);
         const nextQuery = !normalisedQuery || this._isDefaultContactQuery(normalisedQuery)
             ? DEFAULT_PERSON_ACCOUNT_QUERY
-            : this.settings.customQuery;
+            : settings.customQuery;
 
-        this.settings = {
-            ...this.settings,
+        return {
+            ...settings,
             objectCreateType: MODEL_PERSON_ACCOUNT,
             customQuery: nextQuery
         };
@@ -255,12 +459,60 @@ export default class CmdtConfigurationAdmin extends LightningElement {
         this.selectedMode = selfRegMode;
     }
 
+    _resetAuthenticationDrafts() {
+        this.draftProfileId = this.selfRegState.settings.passwordlessProfileId || '';
+        this.modeProfileOptions = this._currentProfileOption();
+        this.draftFailedCodeMessage = this.selfRegState.settings.failedCodeVerificationMessage
+            || this.loginState.settings.failedCodeVerificationMessage
+            || '';
+        this.draftSendCodeError = this.selfRegState.settings.portalErrorSendVerificationCode
+            || this.loginState.settings.portalErrorSendVerificationCode
+            || '';
+    }
+
+    /**
+     * The Save button and the unsaved changes warning compare the values on screen with the values that were
+     * shown when the configuration was last loaded, so a freshly loaded page is never reported as changed.
+     * Field mappings are excluded because they deploy from the mapping modal.
+     */
+    _captureSnapshot() {
+        this.savedSnapshot = this._stateKey();
+    }
+
+    _stateKey() {
+        return JSON.stringify({
+            login: this._comparableSettings(this.isLogin ? this.settings : this.loginState.settings),
+            selfReg: this._comparableSettings(this.isSelfRegistration ? this.settings : this.selfRegState.settings),
+            mode: this.selectedMode,
+            profileId: this.draftProfileId,
+            failedCodeMessage: this.draftFailedCodeMessage,
+            sendCodeError: this.draftSendCodeError
+        });
+    }
+
+    // Key order and blank values vary between what Apex returns and what the inputs write back, so both are
+    // normalised before the comparison to avoid reporting changes the user did not make.
+    _comparableSettings(settings) {
+        const source = settings || {};
+        return Object.keys(source)
+            .sort()
+            .reduce((comparable, key) => {
+                const value = source[key];
+                comparable[key] = value === null || value === undefined ? '' : value;
+                return comparable;
+            }, {});
+    }
+
     get isSelfRegistration() {
         return this.selectedComponent === SELF_REG;
     }
 
     get isLogin() {
         return this.selectedComponent === LOGIN;
+    }
+
+    get loggingHelpText() {
+        return `Writes ${this.componentTypeLabel} activity to the Experience Cloud Log object.`;
     }
 
     get componentHeading() {
@@ -284,6 +536,9 @@ export default class CmdtConfigurationAdmin extends LightningElement {
     }
 
     get mappingTitle() {
+        if (this.isSiteOverride) {
+            return 'Override field mapping for ' + this.selectedPortal;
+        }
         return this.isNewMapping ? 'New field mapping' : 'Edit field mapping';
     }
 
@@ -296,7 +551,31 @@ export default class CmdtConfigurationAdmin extends LightningElement {
     }
 
     get visibleMappings() {
-        return (this.mappings || []).filter((mapping) => this._isMappingForCurrentMode(mapping));
+        const siteFieldNames = new Set((this.mappings || [])
+            .filter((mapping) => !this.isAllPortals && mapping.portalApiName === this.selectedPortal)
+            .map((mapping) => (mapping.fieldName || '').toLowerCase()));
+        const portalMappings = (this.mappings || []).filter((mapping) => this._isMappingForCurrentMode(mapping)
+            && this._isMappingForSelectedPortal(mapping, siteFieldNames));
+        if (!(this.isSelfRegistration && this.isPersonAccountModel)) {
+            return portalMappings;
+        }
+        // A Person Account site uses the Person* mapping in place of its standard pair, e.g. PersonEmail instead of Email.
+        const personFieldNames = new Set(portalMappings
+            .filter((mapping) => mapping.personAccountField)
+            .map((mapping) => (mapping.fieldName || '').toLowerCase()));
+        return portalMappings.filter((mapping) => mapping.personAccountField
+            || !personFieldNames.has(('Person' + (mapping.fieldName || '')).toLowerCase()));
+    }
+
+    // A site mapping replaces the ALL mapping for the same field, so the replaced ALL mapping is not shown for that site.
+    _isMappingForSelectedPortal(mapping, siteFieldNames) {
+        if (this.isAllPortals) {
+            return mapping.portalApiName === ALL_PORTALS;
+        }
+        if (mapping.portalApiName === this.selectedPortal) {
+            return true;
+        }
+        return mapping.portalApiName === ALL_PORTALS && !siteFieldNames.has((mapping.fieldName || '').toLowerCase());
     }
 
     get activeModeLabel() {
@@ -310,28 +589,32 @@ export default class CmdtConfigurationAdmin extends LightningElement {
         }
     }
 
+    _withBlankOption(options) {
+        return [NONE_OPTION, ...(options || [])];
+    }
+
     get fieldTypeOptions() {
-        return this.context.fieldTypes || [];
+        return this._withBlankOption(this.context.fieldTypes);
     }
 
     get fieldLabelVariantOptions() {
-        return this.context.fieldLabelVariants || [];
+        return this._withBlankOption(this.context.fieldLabelVariants);
     }
 
     get fieldDateStyleOptions() {
-        return this.context.fieldDateStyles || [];
+        return this._withBlankOption(this.context.fieldDateStyles);
     }
 
     get fieldToggleTypeOptions() {
-        return this.context.fieldToggleTypes || [];
+        return this._withBlankOption(this.context.fieldToggleTypes);
     }
 
     get accessLevelModeOptions() {
-        return this.context.accessLevelModes || [];
+        return this._withBlankOption(this.context.accessLevelModes);
     }
 
     get objectCreateTypeOptions() {
-        return this.context.objectCreateTypes || [];
+        return this._withBlankOption(this.context.objectCreateTypes);
     }
 
     get personAccountsEnabled() {
@@ -369,12 +652,16 @@ export default class CmdtConfigurationAdmin extends LightningElement {
         return 'These settings control how the Self Registration component finds or creates a Contact. Choose a Parent Account if Contacts will be created.';
     }
 
-    get     () {
+    get componentTypeLabel() {
+        return this.isSelfRegistration ? 'Self Registration' : 'Login';
+    }
+
+    get registrationModelSummary() {
         if (this.isPersonAccountModel) {
-            return 'Looks up an existing Person Account and can create one when no match is found. Person* field mappings are shown below. Email and MobilePhone on the form are still mapped to PersonEmail and PersonMobilePhone when a record is created.';
+            return 'Looks up an existing Person Account and can create one when no match is found. Person* field mappings are shown below and replace their standard pair (PersonEmail replaces Email). The standard mapping is hidden and deactivated when you save. Without a Person* pair, Email and MobilePhone are still mapped to PersonEmail and PersonMobilePhone when a record is created.';
         }
         if (this.isContactModel) {
-            return 'Looks up an existing Contact and can create one under the Parent Account you select. Person* field mappings are hidden.';
+            return 'Looks up an existing Contact and can create one under the Parent Account you select. Person* field mappings are hidden and deactivated when you save, and their standard pair (Email for PersonEmail) is activated.';
         }
         return 'Choose Person Account or Business Account / Contact. This sets Object Create Type and a matching Custom Query if the query is still a packaged default.';
     }
@@ -419,45 +706,124 @@ export default class CmdtConfigurationAdmin extends LightningElement {
         };
     }
 
-    get portalApiNameOptions() {
-        return this.context.portalApiNames || [];
+    get portalOptions() {
+        const sites = (this.context.sites || [])
+            .filter((site) => site.value)
+            .map((site) => ({label: site.label + ' (' + site.value + ')', value: site.value}));
+        return [{label: 'All sites (default)', value: ALL_PORTALS}, ...sites];
     }
 
-    get siteOptions() {
-        return (this.context.sites || [])
-            .map((site) => ({
-                label: site.label,
-                value: site.networkId || site.value
-            }))
-            .filter((site) => site.value);
+    get isAllPortals() {
+        return this.selectedPortal === ALL_PORTALS;
     }
 
-    get hasSiteOptions() {
-        return this.siteOptions.length > 0;
+    get selectedPortalNetworkId() {
+        if (this.isAllPortals) {
+            return ALL_PORTALS;
+        }
+        const site = (this.context.sites || []).find((option) => option.value === this.selectedPortal);
+        return site && site.networkId ? site.networkId : '';
+    }
+
+    get selectedSiteName() {
+        const site = (this.context.sites || []).find((option) => option.value === this.selectedPortal);
+        return site && site.label ? site.label : this.selectedPortal;
+    }
+
+    get authenticationModeDescription() {
+        const scope = this.isAllPortals ? 'all sites' : this.selectedSiteName;
+        return `Choose the authentication mode for ${scope}.`;
+    }
+
+    // A site without its own records is shown the ALL values; saving creates the site's records.
+    get portalUsesDefaults() {
+        return !this.isAllPortals
+            && (this.loginState.settings.exists === false || this.selfRegState.settings.exists === false);
+    }
+
+    get profileHelpText() {
+        const scope = this.isAllPortals
+            ? 'Only Customer or Partner Community profiles that are members of every site are listed.'
+            : 'Only Customer or Partner Community profiles that are members of the selected site are listed.';
+        return `Used when Self Registration creates the user (Login does not need its own profile). ${scope}`;
     }
 
     get hasModeProfileOptions() {
         return this.modeProfileOptions.length > 0;
     }
 
+    get showPasswordlessSections() {
+        return this.isPasswordlessMode && !this.isLoadingProfiles && this.hasModeProfileOptions;
+    }
+
+    get showNoProfilesError() {
+        return this.isPasswordlessMode && !this.isLoadingProfiles && !this.hasModeProfileOptions;
+    }
+
     get personAccountRecordTypeOptions() {
-        return this.context.personAccountRecordTypes || [];
+        return this._withBlankOption(this.context.personAccountRecordTypes);
     }
 
     get hasRecordTypeOptions() {
-        return this.personAccountRecordTypeOptions.length > 0;
+        return (this.context.personAccountRecordTypes || []).length > 0;
     }
 
-    get showModeSiteAndProfile() {
+    get isPasswordlessMode() {
         return this.selectedMode !== MODE_PASSWORD;
     }
 
-    get showModeMessages() {
-        return this.selectedMode !== MODE_PASSWORD;
+    // Moving Self Registration off Person Account is a change the org needs but the record does not have yet,
+    // so it is treated as outstanding even though the user did not type anything.
+    get hasUnsavedChanges() {
+        if (this.registrationModelAutoSwitchedToContact) {
+            return true;
+        }
+        return this.savedSnapshot !== undefined && this._stateKey() !== this.savedSnapshot;
+    }
+
+    get saveDisabled() {
+        return this.isBusy
+            || (this.isPasswordlessMode && (this.isLoadingProfiles || !this.hasModeProfileOptions))
+            || !(this.hasUnsavedChanges || this.portalUsesDefaults);
+    }
+
+    get modeOptions() {
+        const options = [
+            {label: 'Password', value: MODE_PASSWORD},
+            {label: 'Passwordless (Email)', value: MODE_PASSWORDLESS_EMAIL}
+        ];
+        if (this.smsLicensed) {
+            options.push({label: 'Passwordless (SMS)', value: MODE_PASSWORDLESS_SMS});
+        }
+        const passwordlessBlocked = this.isLoadingProfiles || !this.hasModeProfileOptions;
+        return options.map((option) => {
+            const selected = option.value === this.selectedMode;
+            const disabled = option.value !== MODE_PASSWORD && passwordlessBlocked && !selected;
+            return {
+                ...option,
+                selected,
+                variant: selected ? 'brand' : 'neutral',
+                disabled,
+                title: disabled && !this.isLoadingProfiles
+                    ? this.passwordlessUnavailableMessage
+                    : option.label
+            };
+        });
+    }
+
+    get showPasswordlessUnavailableHint() {
+        return !this.isPasswordlessMode && !this.isLoadingProfiles && !this.hasModeProfileOptions;
+    }
+
+    get passwordlessUnavailableMessage() {
+        if (this.isAllPortals) {
+            return 'Passwordless modes are not supported for All sites (default) settings. Select a specific site to configure passwordless authentication.';
+        }
+        return 'Passwordless modes are unavailable because no Customer or Partner Community member profiles were found for the selected site.';
     }
 
     get profileComboboxDisabled() {
-        return !this.draftSiteNetworkId || this.isLoadingProfiles;
+        return !this.selectedPortalNetworkId || this.isLoadingProfiles;
     }
 
     get smsLicensed() {
@@ -468,12 +834,16 @@ export default class CmdtConfigurationAdmin extends LightningElement {
         return this.isReady && this.context.smsLicensed === false;
     }
 
-    get showSmsModeButton() {
-        return this.smsLicensed;
-    }
-
     get showCreateNotFound() {
         return this.settings.createNotFound === true || this.settings.createNotFound === 'true';
+    }
+
+    get isBlockedEmailDomainsRequired() {
+        return this._isBlockedEmailDomainsRequired(this.settings);
+    }
+
+    _isBlockedEmailDomainsRequired(settings) {
+        return Boolean(settings && settings.emailDomainValidatorClass && String(settings.emailDomainValidatorClass).trim());
     }
 
     get showContactAccountLookup() {
@@ -481,7 +851,12 @@ export default class CmdtConfigurationAdmin extends LightningElement {
     }
 
     get showPersonAccountRecordType() {
-        return this.isSelfRegistration && this.isPersonAccountModel;
+        return this.isSelfRegistration && this.isPersonAccountModel && this.showCreateNotFound;
+    }
+
+    //Validate Email Domain only exists on Custom Registration Configuration, so it is hidden on Login mappings.
+    get showValidateEmailDomain() {
+        return this.isSelfRegistration;
     }
 
     get showFieldLabel() {
@@ -506,26 +881,75 @@ export default class CmdtConfigurationAdmin extends LightningElement {
         return type === 'number' || type === 'date' || type === 'datetime' || type === 'time';
     }
 
-    get passwordButtonVariant() {
-        return this.selectedMode === MODE_PASSWORD ? 'brand' : 'neutral';
+    _hasMappingValue(value) {
+        return value !== null && value !== undefined && String(value).trim() !== '';
     }
 
-    get passwordlessEmailButtonVariant() {
-        return this.selectedMode === MODE_PASSWORDLESS_EMAIL ? 'brand' : 'neutral';
+    get isRequiredMessageRequired() {
+        return Boolean(this.draftMapping.fieldRequired);
     }
 
-    get passwordlessSmsButtonVariant() {
-        return this.selectedMode === MODE_PASSWORDLESS_SMS ? 'brand' : 'neutral';
+    get isRegexMessageRequired() {
+        return this._hasMappingValue(this.draftMapping.fieldValidationRegex);
+    }
+
+    get isEmailDomainValidationMessageRequired() {
+        return Boolean(this.draftMapping.validateEmailDomain);
+    }
+
+    get isTooShortMessageRequired() {
+        return this._hasMappingValue(this.draftMapping.fieldMinLength);
+    }
+
+    get isTooLongMessageRequired() {
+        return this._hasMappingValue(this.draftMapping.fieldMaxLength);
+    }
+
+    get isUnderRangeMessageRequired() {
+        return this._hasMappingValue(this.draftMapping.minimumValue);
+    }
+
+    get isOverRangeMessageRequired() {
+        return this._hasMappingValue(this.draftMapping.maximumValue);
+    }
+
+    get isIconNameRequired() {
+        return Boolean(this.draftMapping.fieldShowIcon);
+    }
+
+    get iconNameOptions() {
+        return this._buildUtilityIconOptions(this.draftMapping.fieldIconName);
+    }
+
+    get toggleIconNameOptions() {
+        return this._buildUtilityIconOptions(this.draftMapping.fieldToggleIconName);
+    }
+
+    get iconPositionOptions() {
+        return ICON_POSITION_OPTIONS;
+    }
+
+    get showCustomIconClasses() {
+        return this.draftMapping.iconPosition === ICON_POSITION_CUSTOM;
+    }
+
+    _buildUtilityIconOptions(currentValue) {
+        const options = [{label: '-- None --', value: ''}, ...SLDS2_UTILITY_ICONS];
+        const trimmed = currentValue ? String(currentValue).trim() : '';
+        if (trimmed && !options.some((option) => option.value === trimmed)) {
+            options.splice(1, 0, {label: trimmed, value: trimmed});
+        }
+        return options;
     }
 
     get modeSummary() {
         switch (this.selectedMode) {
             case MODE_PASSWORDLESS_EMAIL:
-                return 'Enables identifier and verification code, keeps Email, and turns off password fields on both Login and Self Registration.';
+                return 'Users register and log in with an email address and a one-time verification code.';
             case MODE_PASSWORDLESS_SMS:
-                return 'Enables MobilePhone, country code, identifier and verification code, and turns off password and Email fields on both Login and Self Registration.';
+                return 'Users register and log in with a mobile phone number and a one-time verification code.';
             default:
-                return 'Enables password fields (and Email), and turns off identifier, verification code and SMS fields on both Login and Self Registration.';
+                return 'Users register and log in with an email address and password, plus any configured field mappings.';
         }
     }
 
@@ -549,8 +973,18 @@ export default class CmdtConfigurationAdmin extends LightningElement {
         if (nextComponent === this.selectedComponent) {
             return;
         }
+        this._stashActiveComponent();
         this.selectedComponent = nextComponent;
         this._applyState(nextComponent);
+    }
+
+    handleSectionToggle(event) {
+        this.activeSections = event.detail.openSections;
+    }
+
+    handlePasswordlessSectionToggle(event) {
+        event.stopPropagation();
+        this.passwordlessSections = event.detail.openSections;
     }
 
     async _loadForSelectedComponent() {
@@ -623,39 +1057,47 @@ export default class CmdtConfigurationAdmin extends LightningElement {
     }
 
     handleModeSelect(event) {
-        const mode = event.currentTarget.dataset.mode;
-        if (mode === MODE_PASSWORDLESS_SMS && !this.smsLicensed) {
+        const mode = event.currentTarget.dataset.value;
+        const option = this.modeOptions.find((candidate) => candidate.value === mode);
+        if (!option || option.disabled || mode === this.selectedMode) {
             return;
         }
         this.selectedMode = mode;
+        if (mode !== MODE_PASSWORD && !this.passwordlessSections.includes('passwordlessProfile')) {
+            this.passwordlessSections = [...this.passwordlessSections, 'passwordlessProfile'];
+        }
     }
 
-    openModeModal() {
-        if (this.selectedMode === MODE_PASSWORDLESS_SMS && !this.smsLicensed) {
-            this._toast('error', 'SMS licence required', 'Identity Verification Credits are required before you can switch to Passwordless SMS.');
+    async handlePortalChange(event) {
+        const nextPortal = event.detail.value;
+        if (!nextPortal || nextPortal === this.selectedPortal) {
             return;
         }
-        this.draftSiteNetworkId = '';
-        this.draftProfileId = this.selfRegState.settings.passwordlessProfileId || '';
-        this.modeProfileOptions = this._currentProfileOption();
-        this.draftFailedCodeMessage = this.selfRegState.settings.failedCodeVerificationMessage
-            || this.loginState.settings.failedCodeVerificationMessage
-            || '';
-        this.draftSendCodeError = this.selfRegState.settings.portalErrorSendVerificationCode
-            || this.loginState.settings.portalErrorSendVerificationCode
-            || '';
-        this.showModeModal = true;
-    }
+        if (this.hasUnsavedChanges) {
+            const confirmed = await LightningConfirm.open({
+                message: 'You have unsaved changes for the current site. Switching site discards them.',
+                label: 'Discard unsaved changes?',
+                theme: 'warning'
+            });
+            if (!confirmed) {
+                const combobox = this.template.querySelector('lightning-combobox[data-id="portalName"]');
+                if (combobox) {
+                    combobox.value = this.selectedPortal;
+                }
+                return;
+            }
+        }
 
-    closeModeModal() {
-        this.showModeModal = false;
-        this.isLoadingProfiles = false;
-    }
-
-    handleModeSiteChange(event) {
-        this.draftSiteNetworkId = event.detail.value;
-        this.draftProfileId = '';
-        this._loadProfilesForSite(this.draftSiteNetworkId);
+        this.selectedPortal = nextPortal;
+        this.isBusy = true;
+        this.errorMessage = null;
+        try {
+            await this._loadPortalConfiguration();
+        } catch (error) {
+            this.errorMessage = this._errorMessage(error, 'Unable to load the configuration for this site.');
+        } finally {
+            this.isBusy = false;
+        }
     }
 
     handleModeProfileChange(event) {
@@ -663,7 +1105,7 @@ export default class CmdtConfigurationAdmin extends LightningElement {
     }
 
     handleModeMessageChange(event) {
-        const field = event.target.dataset.field;
+        const field = event.target.dataset.modeField;
         if (field === 'failedCodeVerificationMessage') {
             this.draftFailedCodeMessage = event.target.value;
         } else if (field === 'portalErrorSendVerificationCode') {
@@ -682,7 +1124,7 @@ export default class CmdtConfigurationAdmin extends LightningElement {
             const list = [...(options || [])];
             const current = this.selfRegState.settings.passwordlessProfileId;
             if (current && !list.some((option) => option.value === current)) {
-                list.unshift({label: current + ' (current value)', value: current});
+                list.unshift({label: current + ' (saved value, not a member)', value: current});
             }
             this.modeProfileOptions = list;
             if (current && list.some((option) => option.value === current)) {
@@ -701,46 +1143,114 @@ export default class CmdtConfigurationAdmin extends LightningElement {
         return current ? [{label: current + ' (current value)', value: current}] : [];
     }
 
-    async confirmModeSwitch() {
-        if (this.showModeSiteAndProfile && !this.draftProfileId) {
-            this._toast('error', 'Passwordless Profile required', 'Select a site, then choose a member profile before applying Passwordless.');
+    _validateRequiredSettings() {
+        const buttonFields = [
+            {field: 'buttonLabel', label: 'Button Label', section: 'buttons'},
+            {field: 'portalRedirect', label: 'Portal Redirect', section: 'buttons'},
+            {field: 'buttonWaitingMessage', label: 'Button Waiting Message', section: 'buttons'},
+            {field: 'buttonAwaitingCodeMessage', label: 'Button Awaiting Code Message', section: 'buttons'}
+        ];
+        const loginRequired = [
+            ...buttonFields,
+            {field: 'incorrectUserCredentialsErrorMessage', label: 'Incorrect User Credentials Error', section: 'errors'},
+            {field: 'userLockedOutErrorMessage', label: 'User Locked Out Error', section: 'errors'},
+            {field: 'blockUserErrorMessage', label: 'Block User Error', section: 'errors'}
+        ];
+        const selfRegRequired = [
+            ...buttonFields,
+            {field: 'customQuery', label: 'Custom Query', section: 'matching'},
+            {field: 'accessLevelMode', label: 'Access Level Mode', section: 'matching'},
+            {field: 'passwordMatchError', label: 'Password Match Error', section: 'errors'},
+            {field: 'usernameTakenMessage', label: 'Username Taken Message', section: 'errors'},
+            {field: 'noRecordFoundError', label: 'No Record Found Error', section: 'errors'},
+            {field: 'multipleRecordsFoundError', label: 'Multiple Records Found Error', section: 'errors'},
+            {field: 'errorOnCreate', label: 'Error On Create', section: 'errors'},
+            {field: 'portalLoginError', label: 'Portal Login Error', section: 'errors'},
+            {field: 'portalRegistrationError', label: 'Portal Registration Error', section: 'errors'},
+            {field: 'portalRegistrationUserExists', label: 'User Already Registered Message', section: 'errors'}
+        ];
+
+        const missingLogin = loginRequired.filter(
+            (item) => !String(this.loginState.settings[item.field] || '').trim()
+        );
+        const missingSelfReg = selfRegRequired.filter(
+            (item) => !String(this.selfRegState.settings[item.field] || '').trim()
+        );
+
+        if (!missingLogin.length && !missingSelfReg.length) {
+            return true;
+        }
+
+        const activeMissing = this.isSelfRegistration ? missingSelfReg : missingLogin;
+        if (activeMissing.length) {
+            const sectionsToOpen = new Set(Array.isArray(this.activeSettingsSection) ? this.activeSettingsSection : []);
+            activeMissing.forEach((item) => sectionsToOpen.add(item.section));
+            this.activeSettingsSection = Array.from(sectionsToOpen);
+
+            activeMissing.forEach((item) => {
+                const input = this.template.querySelector(`[data-field="${item.field}"]`);
+                if (input && typeof input.reportValidity === 'function') {
+                    input.reportValidity();
+                }
+            });
+        }
+
+        const messages = [];
+        if (missingLogin.length) {
+            messages.push('Login: ' + missingLogin.map((item) => item.label).join(', '));
+        }
+        if (missingSelfReg.length) {
+            messages.push('Self Registration: ' + missingSelfReg.map((item) => item.label).join(', '));
+        }
+        this._toast('error', 'Required fields missing', messages.join('. '));
+        return false;
+    }
+
+    /**
+     * Deploys Login, Self Registration and the authentication mode as a single Custom Metadata job.
+     * Field mappings are not included; they deploy from the mapping modal.
+     */
+    async handleSaveSettings() {
+        this._stashActiveComponent();
+
+        if (!this._validateRequiredSettings()) {
             return;
         }
-        this.showModeModal = false;
+
+        if (this.isPasswordlessMode && !this.draftProfileId) {
+            this._toast('error', 'Passwordless Profile required', 'Choose a member profile for the selected site before saving a passwordless mode.');
+            return;
+        }
+
+        const selfRegSettings = this.selfRegState.settings;
+        if (this._isBlockedEmailDomainsRequired(selfRegSettings) && !String(selfRegSettings.blockedEmailDomains || '').trim()) {
+            const textarea = this.template.querySelector('lightning-textarea[data-field="blockedEmailDomains"]');
+            if (textarea) {
+                textarea.reportValidity();
+            }
+            this._toast('error', 'Blocked Email Domains required', 'Enter at least one blocked domain in the Self Registration settings, or clear the Email Domain Validator Class.');
+            return;
+        }
+
         this.isBusy = true;
         this.errorMessage = null;
         try {
-            const result = await switchAuthenticationMode({
-                componentType: this.selectedComponent,
+            const result = await saveAllSettings({
+                loginSettingsJson: JSON.stringify(this.loginState.settings),
+                selfRegSettingsJson: JSON.stringify(this.selfRegState.settings),
                 mode: this.selectedMode,
                 optionsJson: JSON.stringify({
-                    applyToBoth: true,
+                    portalName: this.selectedPortal,
                     passwordlessProfileId: this.draftProfileId,
                     failedCodeVerificationMessage: this.draftFailedCodeMessage,
                     portalErrorSendVerificationCode: this.draftSendCodeError
                 })
             });
-            this._toast('success', 'Authentication mode queued', result.message);
+            this._toast('success', 'Configuration queued', result.message);
             this._showWarnings(result.warnings);
             this._awaitDeployment(result);
         } catch (error) {
-            this.errorMessage = this._errorMessage(error, 'Unable to switch authentication mode.');
-            this.isBusy = false;
-        }
-    }
-
-    async handleSaveSettings() {
-        this.isBusy = true;
-        this.errorMessage = null;
-        try {
-            const result = await saveComponentSettings({
-                componentType: this.selectedComponent,
-                settingsJson: JSON.stringify(this.settings)
-            });
-            this._toast('success', 'Component settings queued', result.message);
-            this._awaitDeployment(result);
-        } catch (error) {
-            this.errorMessage = this._errorMessage(error, 'Unable to save component settings.');
+            this.errorMessage = this._errorMessage(error, 'Unable to save the configuration.');
             this.isBusy = false;
         }
     }
@@ -755,7 +1265,7 @@ export default class CmdtConfigurationAdmin extends LightningElement {
         this.draftMapping = {
             ...EMPTY_MAPPING,
             displayOrder: nextOrder,
-            portalApiName: 'ALL'
+            portalApiName: this.selectedPortal
         };
         this.showMappingModal = true;
     }
@@ -763,11 +1273,36 @@ export default class CmdtConfigurationAdmin extends LightningElement {
     handleRowAction(event) {
         const actionName = event.detail.action.name;
         const row = event.detail.row;
-        if (actionName === 'edit' && !row.readOnly) {
+        if (row.readOnly) {
+            return;
+        }
+        if (actionName === 'edit' && !this._isSharedMappingOnSite(row)) {
             this.isNewMapping = false;
-            this.draftMapping = {...EMPTY_MAPPING, ...row};
+            this.draftMapping = this._toDraftMapping(row);
             this.showMappingModal = true;
         }
+        if (actionName === 'override' && this._isSharedMappingOnSite(row)) {
+            const {id, rowKey, ...shared} = row;
+            this.isNewMapping = true;
+            this.draftMapping = this._toDraftMapping({
+                ...shared,
+                portalApiName: this.selectedPortal,
+                developerName: this._toDeveloperName((row.fieldName || row.developerName) + '_' + this.selectedPortal),
+                developerNameManual: true
+            });
+            this.showMappingModal = true;
+        }
+    }
+
+    // An ALL mapping is used by every site, so from a site it can only be overridden, never edited.
+    _isSharedMappingOnSite(mapping) {
+        return !this.isAllPortals && mapping.portalApiName === ALL_PORTALS;
+    }
+
+    get isSiteOverride() {
+        return this.isNewMapping && !this.isAllPortals && this.draftMapping.portalApiName === this.selectedPortal
+            && (this.mappings || []).some((mapping) => mapping.portalApiName === ALL_PORTALS
+                && (mapping.fieldName || '').toLowerCase() === (this.draftMapping.fieldName || '').toLowerCase());
     }
 
     closeMappingModal() {
@@ -780,7 +1315,7 @@ export default class CmdtConfigurationAdmin extends LightningElement {
             return;
         }
         const value = this._inputValue(event.target);
-        this.draftMapping = {...this.draftMapping, [field]: value};
+        this.draftMapping = this._applyIconPreset({...this.draftMapping, [field]: value});
 
         if ((field === 'fieldLabel' || field === 'masterLabel' || field === 'fieldName') && this.isNewMapping && !this.draftMapping.developerNameManual) {
             this.draftMapping = {
@@ -788,6 +1323,17 @@ export default class CmdtConfigurationAdmin extends LightningElement {
                 masterLabel: this.draftMapping.masterLabel || this.draftMapping.fieldLabel,
                 developerName: this._toDeveloperName(this.draftMapping.masterLabel || this.draftMapping.fieldName || this.draftMapping.fieldLabel)
             };
+        }
+
+        const pairedField = PAIRED_REQUIRED_FIELDS[field];
+        if (pairedField) {
+            // Wait for LWC to apply the updated `required` attribute before reporting validity on the UI.
+            Promise.resolve().then(() => {
+                const pairedInput = this.template.querySelector(`.mapping-modal [data-field="${pairedField}"]`);
+                if (pairedInput && typeof pairedInput.reportValidity === 'function') {
+                    pairedInput.reportValidity();
+                }
+            });
         }
     }
 
@@ -800,7 +1346,38 @@ export default class CmdtConfigurationAdmin extends LightningElement {
         if (field === 'fieldLabelVariant' && event.detail.value === 'label-hidden') {
             nextMapping.fieldLabel = '';
         }
-        this.draftMapping = nextMapping;
+        if (field === 'iconPosition' && event.detail.value === ICON_POSITION_CUSTOM && this.draftMapping.iconPosition !== ICON_POSITION_CUSTOM) {
+            nextMapping.fieldParentClass = '';
+            nextMapping.fieldIconClass = '';
+        }
+        this.draftMapping = this._applyIconPreset(nextMapping);
+    }
+
+    _toDraftMapping(source) {
+        const mapping = {...EMPTY_MAPPING, ...source};
+        return {
+            ...mapping,
+            fieldParentClass: mapping.fieldParentClass || '',
+            fieldIconClass: mapping.fieldIconClass || '',
+            fieldToggleType: mapping.fieldToggleType || '',
+            ...inferIconSettings(mapping)
+        };
+    }
+
+    /**
+     * Sets Parent Class and Icon Class from Icon Position and Field Label Variant, and keeps the 'top' class in
+     * Field Class when using an icon with label-hidden. Custom leaves Parent Class and Icon Class as typed.
+     */
+    _applyIconPreset(mapping) {
+        const shouldHaveTop = Boolean(mapping.fieldShowIcon) && mapping.fieldLabelVariant === LABEL_VARIANT_HIDDEN;
+        const fieldClass = syncFieldClassTop(mapping.fieldClass, shouldHaveTop);
+        if (mapping.iconPosition === ICON_POSITION_CUSTOM) {
+            return {...mapping, fieldClass};
+        }
+        const classes = mapping.fieldShowIcon
+            ? buildIconClasses(mapping.fieldLabelVariant, mapping.iconPosition)
+            : {fieldParentClass: '', fieldIconClass: ''};
+        return {...mapping, fieldClass, ...(classes || {fieldParentClass: '', fieldIconClass: ''})};
     }
 
     handleDeveloperNameChange(event) {
@@ -825,7 +1402,8 @@ export default class CmdtConfigurationAdmin extends LightningElement {
             return;
         }
 
-        const mappingToSave = {...this.draftMapping};
+        const mappingToSave = this._applyIconPreset({...this.draftMapping});
+        delete mappingToSave.iconPosition;
         if (mappingToSave.fieldLabelVariant === 'label-hidden') {
             mappingToSave.fieldLabel = '';
         }
@@ -919,6 +1497,9 @@ export default class CmdtConfigurationAdmin extends LightningElement {
                 this.loadConfiguration(LOGIN)
             ]);
             this._syncSelectedModeFromSaved();
+            this._resetAuthenticationDrafts();
+            this._captureSnapshot();
+            this._loadProfilesForSite(this.selectedPortalNetworkId);
             this._toast('success', 'Configuration updated', 'The deployment finished and the latest values are shown.');
         } catch (error) {
             this.errorMessage = this._errorMessage(error, 'The deployment finished but the latest values could not be reloaded. Use Refresh to try again.');
@@ -952,7 +1533,7 @@ export default class CmdtConfigurationAdmin extends LightningElement {
         if (!warnings || warnings.length === 0) {
             return;
         }
-        this._toast('warning', 'Some expected mappings were not found', warnings.join(' '));
+        this._toast('warning', 'Check before you continue', warnings.join(' '));
     }
 
     _inputValue(target) {
@@ -1004,10 +1585,10 @@ export default class CmdtConfigurationAdmin extends LightningElement {
 
     getMappingRowActions(row, doneCallback) {
         if (row.readOnly) {
-            doneCallback([]);
+            doneCallback(READ_ONLY_ACTIONS);
             return;
         }
-        doneCallback(MAPPING_ACTIONS);
+        doneCallback(this._isSharedMappingOnSite(row) ? OVERRIDE_ACTIONS : MAPPING_ACTIONS);
     }
 
     _errorMessage(error, fallback) {

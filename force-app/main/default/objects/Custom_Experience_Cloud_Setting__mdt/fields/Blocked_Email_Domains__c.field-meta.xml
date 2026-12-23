@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Blocked_Email_Domains__c</fullName>
+    <deprecated>false</deprecated>
+    <description>Self Registration only. Domains rejected by BlockedEmailDomainValidator. Separate domains with a new line, a comma or a space. A subdomain of a listed domain is also rejected. Leave blank when Email Domain Validator Class is not BlockedEmailDomainValidator.</description>
+    <externalId>false</externalId>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <inlineHelpText>Self Registration only. Domains rejected by BlockedEmailDomainValidator. One domain per line, or separated by commas.</inlineHelpText>
+    <label>Blocked Email Domains</label>
+    <length>32768</length>
+    <type>LongTextArea</type>
+    <visibleLines>8</visibleLines>
+</CustomField>

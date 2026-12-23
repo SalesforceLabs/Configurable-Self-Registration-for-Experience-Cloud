@@ -81,7 +81,7 @@ Subscribes to a Platform Event for Custom Logging and creates an Error Log recor
         <connector>
             <targetReference>Create_Error_Log</targetReference>
         </connector>
-        <flowRunAsUser>TriggeringUser</flowRunAsUser>
+        <flowRunAsUser>DefaultWorkflowUser</flowRunAsUser>
         <object>Experience_Cloud_Event__e</object>
         <triggerType>PlatformEvent</triggerType>
     </start>

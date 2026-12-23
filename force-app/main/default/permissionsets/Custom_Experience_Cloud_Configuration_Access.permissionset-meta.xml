@@ -4,9 +4,38 @@
         <application>Experience_Cloud_Logging</application>
         <visible>true</visible>
     </applicationVisibilities>
-    <description>Assign to internal System Admin Users when using the Custom Self Registration &amp; Login managed package to grant access to the Self Registration &amp; Login Configuration tab.</description>
+    <classAccesses>
+        <apexClass>CmdtConfigurationController</apexClass>
+        <enabled>true</enabled>
+    </classAccesses>
+    <customMetadataTypeAccesses>
+        <enabled>true</enabled>
+        <name>Custom_Experience_Cloud_Setting__mdt</name>
+    </customMetadataTypeAccesses>
+    <customMetadataTypeAccesses>
+        <enabled>true</enabled>
+        <name>Custom_Login_Configuration__mdt</name>
+    </customMetadataTypeAccesses>
+    <customMetadataTypeAccesses>
+        <enabled>true</enabled>
+        <name>Custom_Registration_Configuration__mdt</name>
+    </customMetadataTypeAccesses>
+    <customPermissions>
+        <enabled>true</enabled>
+        <name>Manage_Experience_Cloud_Auth_Configuration</name>
+    </customPermissions>
+    <description>Grants the Self Registration &amp; Login Configuration tab. Saving on that tab deploys Custom Metadata, so assign only to admins of the Experience Cloud site.</description>
     <hasActivationRequired>false</hasActivationRequired>
     <label>Custom Self Registration &amp; Login Configuration - Internal Access</label>
+    <objectPermissions>
+        <allowCreate>false</allowCreate>
+        <allowDelete>false</allowDelete>
+        <allowEdit>false</allowEdit>
+        <allowRead>true</allowRead>
+        <modifyAllRecords>false</modifyAllRecords>
+        <object>Experience_Cloud_CMDT_Deploy__e</object>
+        <viewAllRecords>false</viewAllRecords>
+    </objectPermissions>
     <tabSettings>
         <tab>Self_Registration_Login_Configuration</tab>
         <visibility>Visible</visibility>

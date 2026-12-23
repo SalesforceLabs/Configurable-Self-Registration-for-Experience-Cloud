@@ -18,7 +18,7 @@ public with sharing class SiteLoginController {
      * @param startUrl - optional relative or same-site URL from the Experience Cloud startURL query parameter.
      * @return String JSON of the login result to redirect to upon successful login.
      */
-    @AuraEnabled(cacheable=true)
+    @AuraEnabled
     public static String loginUser(String formInputs, String startUrl) {
         String pageUrl = null;
 
@@ -32,6 +32,8 @@ public with sharing class SiteLoginController {
         
         String identifier = '';
         Boolean showVerificationCode = false;
+        Boolean passwordlessUserMissing = false;
+        Boolean passwordlessSendFailed = false;
         
         // Variables to track IDs for logging
         Id accountIdForLogging = null;
@@ -42,25 +44,30 @@ public with sharing class SiteLoginController {
 
             if(SiteUtilities.convertToBoolean(settings.get('enablePasswordlessLogin')) ) {
                 Auth.VerificationMethod method = SiteUtilities.methods.get(SiteUtilities.convertToString(settings.get('passwordlessMethod')));
-                SiteUtilities.messages.add('Looking for existing user: ' + formJson);
-                List<User> user = SiteUtilities.getUserIdWithUsername(username, mobilePhone);
+                SiteUtilities.messages.add('Looking for existing user: ' + username);
+                List<User> user = SiteUtilities.getPasswordlessLoginUser(username, mobilePhone);
                 
-                //Only send a code if the user is NOT found!
+                //A missing user, or one whose code cannot be sent, gets the same response as a user who was sent a code.
+                showVerificationCode = true;
                 if(user.isEmpty()) {
-                    SiteUtilities.messages.add('Error sending verification code via ' + SiteUtilities.convertToString(settings.get('passwordlessMethod'))  + ' to User: '+ formJson +' . User not found.');
-                    throw new CustomLoginException('Your login attempt has failed. Make sure the username and password are correct.');
-                }
-                
-                // Extract IDs for logging
-                userIdForLogging = user[0].Id;
-                if(user[0].ContactId != null) {
+                    SiteUtilities.messages.add('No active site member found for passwordless login: ' + username);
+                    passwordlessUserMissing = true;
+                    identifier = SiteUtilities.placeholderVerificationIdentifier();
+                } else {
+                    userIdForLogging = user[0].Id;
                     contactIdForLogging = user[0].ContactId;
                     accountIdForLogging = user[0].Contact != null ? user[0].Contact.AccountId : null;
+
+                    SiteUtilities.messages.add('Sending verification code via ' + SiteUtilities.convertToString(settings.get('passwordlessMethod')) + ' to ' + username);
+                    try {
+                        identifier = SiteUtilities.sendVerificationCode(method, user[0], SiteUtilities.LOGIN_COMPONENT_NAME);
+                    }
+                    catch(Exception sendError) {
+                        SiteUtilities.messages.add('The verification code could not be sent to ' + username + '. Error: ' + sendError.getMessage());
+                        passwordlessSendFailed = true;
+                        identifier = SiteUtilities.placeholderVerificationIdentifier();
+                    }
                 }
-                
-                SiteUtilities.messages.add('Sending verification code via ' + SiteUtilities.convertToString(settings.get('passwordlessMethod'))  + ' to User: ' + formJson);
-                identifier = SiteUtilities.sendVerificationCode(method, user[0], SiteUtilities.LOGIN_COMPONENT_NAME);                
-                showVerificationCode = true;
             }
             else {
                 // Get user info for logging before login attempt
@@ -158,23 +165,35 @@ public with sharing class SiteLoginController {
                     when else {
                         SiteUtilities.messages.add('There was a problem logging ' + username + ' into the portal.' + ' Error: ' + e.getMessage());
                         SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(settings.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.LOGIN_COMPONENT_NAME, accountIdForLogging, userIdForLogging, contactIdForLogging, SiteUtilities.OUTCOME_LOGIN_FAILED); 
-                        throw new AuraHandledException('An unknown error has occurred, please contact us for further assistance.');
+                        throw SiteUtilities.createGuestException('An unknown error has occurred, please contact us for further assistance.');
                     }
                 }               
                 SiteUtilities.messages.add('There was a problem logging ' + username + ' into the portal.' + ' Error: ' + error);
                 SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(settings.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.LOGIN_COMPONENT_NAME, accountIdForLogging, userIdForLogging, contactIdForLogging, outcome);
-                throw new AuraHandledException(error); 
+                throw SiteUtilities.createGuestException(error); 
             }
             SiteUtilities.messages.add('There was a problem logging ' + username + ' into the portal.' + ' Error: ' + e.getMessage());
             SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(settings.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.LOGIN_COMPONENT_NAME, accountIdForLogging, userIdForLogging, contactIdForLogging, SiteUtilities.OUTCOME_LOGIN_FAILED);        
-            throw new AuraHandledException('An unknown error has occurred, please contact us for further assistance.');
+            throw SiteUtilities.createGuestException('An unknown error has occurred, please contact us for further assistance.');
         }
-        String successOutcome = showVerificationCode ? SiteUtilities.OUTCOME_VERIFICATION_SENT : SiteUtilities.OUTCOME_LOGIN_SUCCESS;
-        SiteUtilities.messages.add(username + ' successfully logged into the portal.');
-        SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(settings.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.INFORMATION_LOG_TYPE, SiteUtilities.LOGIN_COMPONENT_NAME, accountIdForLogging, userIdForLogging, contactIdForLogging, successOutcome);     
+        if(passwordlessUserMissing) {
+            SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(settings.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.INFORMATION_LOG_TYPE, SiteUtilities.LOGIN_COMPONENT_NAME, accountIdForLogging, userIdForLogging, contactIdForLogging, SiteUtilities.OUTCOME_USERNAME_NOT_FOUND);
+        } else if(passwordlessSendFailed) {
+            SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(settings.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.LOGIN_COMPONENT_NAME, accountIdForLogging, userIdForLogging, contactIdForLogging, SiteUtilities.OUTCOME_VERIFICATION_SEND_FAILED);
+        } else {
+            String successOutcome = showVerificationCode ? SiteUtilities.OUTCOME_VERIFICATION_SENT : SiteUtilities.OUTCOME_LOGIN_SUCCESS;
+            SiteUtilities.messages.add(username + ' successfully logged into the portal.');
+            SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(settings.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.INFORMATION_LOG_TYPE, SiteUtilities.LOGIN_COMPONENT_NAME, accountIdForLogging, userIdForLogging, contactIdForLogging, successOutcome);
+        }
 
-        Map<String, String> itemsToAdd = new Map<String, String>();
-        itemsToAdd.put('loginResult', '{"pageUrl":"' + pageUrl + '","showVerificationCode":' + SiteUtilities.convertToString(showVerificationCode) + ',"verificationId":"' + identifier + '"}');
-        return SiteUtilities.jsonBuilder('loginResult', itemsToAdd);
+        return JSON.serialize(new Map<String, Object>{
+            'loginResult' => new List<Object>{
+                new Map<String, Object>{
+                    'pageUrl' => pageUrl,
+                    'showVerificationCode' => showVerificationCode,
+                    'verificationId' => identifier
+                }
+            }
+        });
     }
 }

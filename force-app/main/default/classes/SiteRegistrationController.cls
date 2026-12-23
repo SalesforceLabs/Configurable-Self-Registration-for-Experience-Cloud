@@ -17,7 +17,6 @@ public with sharing class SiteRegistrationController {
      * @description isPersonAccountEnabled tests whether the org currently has Person Accounts enabled. Checks for existence of the isPersonAccount field.
      * @return returns true/false depending on setup of the org.
      */
-    @AuraEnabled
     public static Boolean isPersonAccountEnabled() {
         return testPersonAccountStatus != null ? testPersonAccountStatus : orgPersonAccountStatus;
     }
@@ -32,24 +31,27 @@ public with sharing class SiteRegistrationController {
         return objectMetadata.containsKey(fieldName);
     }
 
+    private static final Set<String> RESTRICTED_USER_FIELDS = new Set<String>{ 'profileid', 'contactid' };
+
+    private static void copyAllowedFields(SObject record, Map<String, Object> formInputs, Map<String, Schema.SObjectField> objectMetadata) {
+        Boolean isUserRecord = record instanceof User;
+        for(String fieldName : SiteUtilities.getConfiguredFieldNames(SiteUtilities.SELF_REG_COMPONENT_NAME)) {
+            if(isUserRecord && RESTRICTED_USER_FIELDS.contains(fieldName.toLowerCase())) {
+                continue;
+            }
+            if(formInputs.containsKey(fieldName) && checkFieldExists(objectMetadata, fieldName)) {
+                record.put(fieldName, formInputs.get(fieldName));
+            }
+        }
+    }
+
     /**
      * @description pass in a map and remove the password elements from any logging for security
      * @param formJson - pass in a map of JSON to sanitise
      * @return return the sanitised version of the map by removing information
      */
     public static Map<String, Object> sanitiseJson(Map<String, Object> formJson) {
-        Map<String,Object> newFormJSON = new Map<String,Object>();
-        
-        for(String key : formJson.keySet()){
-            if(key == 'password' || key == 'confirmPassword') {
-                newFormJSON.put(key, 'HIDDEN');
-            }
-            else {
-                newFormJSON.put(key, formJson.get(key));
-            }
-        }
-
-        return newFormJson;
+        return SiteUtilities.sanitiseFormInputs(formJson);
     }
 
     /**
@@ -73,7 +75,7 @@ public with sharing class SiteRegistrationController {
         if(userList.size() >= 1) {
             SiteUtilities.messages.add('User with username ' + username + ' already exists on Site: ' + SiteUtilities.siteName + ' with NetworkId: ' + networkId + '. Username NOT valid.');
             SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(configurationOptions.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, null, null, null, SiteUtilities.OUTCOME_USERNAME_EXISTS);    
-            throw new AuraHandledException(SiteUtilities.convertToString(configurationOptions.get('usernameTakenMessage'))); 
+            throw SiteUtilities.createGuestException(SiteUtilities.convertToString(configurationOptions.get('usernameTakenMessage'))); 
         }
 
         SiteUtilities.messages.add('User with username ' + username + ' not found on Site: ' + SiteUtilities.siteName + ' with NetworkId ' + networkId + '. Username valid.');
@@ -95,7 +97,54 @@ public with sharing class SiteRegistrationController {
         catch (Exception ex) {
            SiteUtilities.messages.add('An error occurred whilst trying to validate the password:' + ex.getMessage() + '\n' + 'Form Inputs: ' + sanitiseJson(formJson));
            SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(configurationOptions.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, null, null, null, SiteUtilities.OUTCOME_PASSWORD_VALIDATION_FAILED);
-           throw new AuraHandledException(ex.getMessage()); //This is deliberate as the Site.Validate function returns useful information about the password failure
+           throw SiteUtilities.createGuestException(ex.getMessage()); //This is deliberate as the Site.Validate function returns useful information about the password failure
+        }
+    }
+
+    /**
+     * @description Asks the configured Email Domain Validator whether the submitted email address is allowed.
+     * Returns null when no class is configured, or when the class accepts the address.
+     * Returns the Regex Message of the field's mapping when the class returns false, so the form can show it before registration.
+     * Only fields with Validate Email Domain ticked on their Custom Registration Configuration mapping are checked. Others return null.
+     * @param emailAddress the value entered on the form.
+     * @param fieldName the Field API Name of the mapping the value belongs to.
+     */
+    @AuraEnabled
+    public static String checkEmailDomain(String emailAddress, String fieldName) {
+        try {
+            if(String.isBlank(fieldName)) {
+                return null;
+            }
+            Map<String, Object> settings = SiteUtilities.getComponentSettings(SiteUtilities.SELF_REG_COMPONENT_NAME);
+            return SiteUtilities.emailDomainRejectionMessage(
+                new Map<String, Object>{ fieldName => emailAddress },
+                settings
+            );
+        }
+        catch (SiteUtilities.ComponentSettingsException ex) {
+            SiteUtilities.messages.add(ex.getMessage());
+            throw SiteUtilities.createGuestException(SiteUtilities.GUEST_EMAIL_ERROR);
+        }
+    }
+
+    /**
+     * @description Rejects registration when the configured email domain validator returns false for a field with Validate Email Domain ticked, and shows that mapping's Regex Message.
+     */
+    private static void assertEmailDomainAccepted(Map<String, Object> formJson, Map<String, Object> lwcSettings) {
+        String emailDomainMessage;
+        try {
+            emailDomainMessage = SiteUtilities.emailDomainRejectionMessage(formJson, lwcSettings);
+        }
+        catch(SiteUtilities.ComponentSettingsException ex) {
+            SiteUtilities.messages.add(ex.getMessage());
+            SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(lwcSettings.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, null, null, null, SiteUtilities.OUTCOME_CONFIGURATION_ERROR);
+            throw SiteUtilities.createGuestException(SiteUtilities.GUEST_EMAIL_ERROR);
+        }
+
+        if(String.isNotBlank(emailDomainMessage)) {
+            SiteUtilities.messages.add('The submitted email address was rejected by the email domain validator.');
+            SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(lwcSettings.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, null, null, null, SiteUtilities.OUTCOME_EMAIL_DOMAIN_REJECTED);
+            throw SiteUtilities.createGuestException(emailDomainMessage);
         }
     }
 
@@ -119,6 +168,7 @@ public with sharing class SiteRegistrationController {
         Map<String, Object> formJson = (Map<String, Object>) JSON.deserializeUntyped(formInputs);
         Boolean isPasswordless = SiteUtilities.convertToBoolean(lwcSettings.get('enablePasswordlessLogin'));
         String objectCreateType = SiteUtilities.convertToString(lwcSettings.get('objectCreateType'));
+        assertEmailDomainAccepted(formJson, lwcSettings);
         
         //Remove the Password/Confirm Password stored in the Self Registration Logs.
         Map<String, Object> sanitisedFormJson = new Map<String, Object>();
@@ -158,7 +208,8 @@ public with sharing class SiteRegistrationController {
                 accountId = recordId;
                 contactId = SiteUtilities.getPersonContactId(recordId);
             } else if(objectCreateType == 'Contact') {
-                contactId = recordId;
+                //A password-mode match returns the matched Contact's AccountId, not a Contact Id.
+                contactId = isPasswordless || recordCreated ? recordId : null;
                 accountId = accountIdStr;
             }
         }        
@@ -169,25 +220,17 @@ public with sharing class SiteRegistrationController {
             Id contactIdForUser = isPasswordless && objectCreateType == 'Person Account' ? SiteUtilities.getPersonContactId(recordId) : recordId;
             new SiteUtilities().setContactId(user, contactIdForUser);
 
-            SiteUtilities.messages.add('Sending verification code via ' + SiteUtilities.convertToString(lwcSettings.get('passwordlessMethod')) + ' to User: ' + user);            
+            SiteUtilities.messages.add('Sending verification code via ' + SiteUtilities.convertToString(lwcSettings.get('passwordlessMethod')) + ' to ' + user.Username);            
             try {
                 Auth.VerificationMethod method = SiteUtilities.methods.get(SiteUtilities.convertToString(lwcSettings.get('passwordlessMethod')));
                 identifier = SiteUtilities.sendVerificationCode(method, user, SiteUtilities.SELF_REG_COMPONENT_NAME);
                 showVerificationCode = true;
             }
             catch (Exception e) {
-
+                //Throwing rolls back the request, so a record created by this registration is not kept.
                 SiteUtilities.messages.add('Error sending a verification code. Please try again later.' + ' Error: ' + e.getMessage());
-
-                //Delete the contact if there was a problem sending the code but only if it was the record that was created by the self registration. Don't delete an existing record.
-                if(SiteUtilities.convertToBoolean(lwcSettings.get('createNotFound')) && recordCreated) { 
-                    SiteUtilities.messages.add('Deleting created record Id: ' + recordId);
-                    SiteUtilities.deleteRecord(recordId, recordId.getSObjectType().getDescribe().getName(), SiteUtilities.SELF_REG_COMPONENT_NAME, lwcSettings);
-                    SiteUtilities.messages.add('Record was successfully deleted with Id: ' + recordId);
-                }
-                                
                 SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(lwcSettings.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, accountId, userIdForLogging, contactId, SiteUtilities.OUTCOME_VERIFICATION_SEND_FAILED);
-                throw new AuraHandledException(SiteUtilities.convertToString(lwcSettings.get('portalErrorSendVerificationCode'))); 
+                throw SiteUtilities.createGuestException(SiteUtilities.convertToString(lwcSettings.get('portalErrorSendVerificationCode'))); 
             }
         }
         else {
@@ -198,6 +241,13 @@ public with sharing class SiteRegistrationController {
                 accountIdForUser = accountIdStr;
             } else {
                 accountIdForUser = recordId;
+            }
+
+            //Without an explicit ContactId, createExternalUser matches on email under the account and can create a second Contact or pick a different one.
+            Id createdContactId = getCreatedContactIdForUser(objectCreateType, recordCreated, recordId);
+            if(createdContactId != null) {
+                new SiteUtilities().setContactId(user, createdContactId);
+                SiteUtilities.messages.add('Linking the external user to the created Contact Id: ' + createdContactId);
             }
             userId = createExternalUser(formJson, accountIdForUser, user, lwcSettings);
 
@@ -214,9 +264,27 @@ public with sharing class SiteRegistrationController {
         String outcome = isPasswordless ? SiteUtilities.OUTCOME_VERIFICATION_SENT : SiteUtilities.OUTCOME_REGISTRATION_SUCCESS;
         SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(lwcSettings.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.INFORMATION_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, accountId, userIdForLogging, contactId, outcome);
         
-        Map<String, String> itemsToAdd = new Map<String, String>();
-        itemsToAdd.put('registerResult', '{"pageUrl":"' +  pageUrl + '","verificationId":"'+  identifier + '","showVerificationCode":'+ SiteUtilities.convertToString(showVerificationCode) +' }');
-        return SiteUtilities.jsonBuilder('registerResult', itemsToAdd);
+        return JSON.serialize(new Map<String, Object>{
+            'registerResult' => new List<Object>{
+                new Map<String, Object>{
+                    'pageUrl' => pageUrl,
+                    'verificationId' => identifier,
+                    'showVerificationCode' => showVerificationCode
+                }
+            }
+        });
+    }
+
+    /**
+     * @description The Contact a password-mode external user must be linked to, when registration created one.
+     * @param objectCreateType - Contact or Person Account
+     * @param recordCreated - true if the record was created by this registration rather than found by the Custom Query
+     * @param recordId - the Id returned by createObject or getObject
+     * @return the created Contact Id, or null when the user should not be linked to a specific Contact
+     */
+    @TestVisible
+    private static Id getCreatedContactIdForUser(String objectCreateType, Boolean recordCreated, Id recordId) {
+        return objectCreateType == 'Contact' && recordCreated && recordId != null ? recordId : null;
     }
 
     /**
@@ -232,15 +300,10 @@ public with sharing class SiteRegistrationController {
             List<Contact> newContacts = new List<Contact>();
             
             Contact newContact = new Contact();
-            newContact.put('AccountId', SiteUtilities.convertToString(configurationOptions.get('accountId')));
             Map<String, Schema.SObjectField> objectMetadata = getMetadataForObject('Contact');
             formInputs = convertFormDataToCorrectDataType(formInputs, configurationOptions, objectMetadata);
-             
-            for(String fieldName : formInputs.keySet()) {
-                if(checkFieldExists(objectMetadata, fieldName)) {
-                    newContact.put(fieldName, formInputs.get(fieldName));
-                }
-            }
+            copyAllowedFields(newContact, formInputs, objectMetadata);
+            newContact.put('AccountId', SiteUtilities.convertToString(configurationOptions.get('accountId')));
 
             //Fake up First/Last Name as its a required field when creating a Contact... These aren't typically present if using Passwordless.
             //NOTE: Recommended to capture if using standard Self Registration or use a Login Flow to capture after login.
@@ -265,12 +328,12 @@ public with sharing class SiteRegistrationController {
             else {
                SiteUtilities.messages.add('Failed to create a new Contact record. API Error: ' + srList.getErrors());
                SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(configurationOptions.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, null, null, null, SiteUtilities.OUTCOME_RECORD_CREATE_FAILED);
-               throw new AuraHandledException(SiteUtilities.convertToString(configurationOptions.get('errorOnCreate'))); 
+               throw SiteUtilities.createGuestException(SiteUtilities.convertToString(configurationOptions.get('errorOnCreate'))); 
             } 
         } catch (Exception e) {
             SiteUtilities.messages.add('Failed to create new a Contact record. API Error: ' + e.getMessage());
             SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(configurationOptions.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, null, null, null, SiteUtilities.OUTCOME_RECORD_CREATE_FAILED);
-            throw new AuraHandledException(SiteUtilities.convertToString(configurationOptions.get('errorOnCreate')));
+            throw SiteUtilities.createGuestException(SiteUtilities.convertToString(configurationOptions.get('errorOnCreate')));
         }
     }
 
@@ -286,23 +349,17 @@ public with sharing class SiteRegistrationController {
         try {
             List<Account> newPersonAccounts = new List<Account>();
             Account newPersonAccount = new Account();
-            newPersonAccount.put('RecordTypeId', SiteUtilities.getPersonAccountRecordTypeId(SiteUtilities.convertToString(configurationOptions.get('personAccountRecordTypeId'))));
             Map<String, Schema.SObjectField> objectMetadata = getMetadataForObject('Account');
             formInputs = convertFormDataToCorrectDataType(formInputs, configurationOptions, objectMetadata);
-            
-            for(String fieldName : formInputs.keySet()) {
-                if(checkFieldExists(objectMetadata, fieldName)) {
-                    newPersonAccount.put(fieldName, formInputs.get(fieldName));
-                }
-                
-                if(fieldName == 'Email') { //Form field is called Email, map this to the PersonEmail field.
-                    newPersonAccount.put('PersonEmail', formInputs.get(fieldName)); 
-                }
+            copyAllowedFields(newPersonAccount, formInputs, objectMetadata);
 
-                if(fieldName == 'MobilePhone') { //Form field is called MobilePhone, map this to the PersonMobilePhone field.
-                    newPersonAccount.put('PersonMobilePhone', formInputs.get(fieldName)); 
-                }
+            if(formInputs.containsKey('Email') && SiteUtilities.getConfiguredFieldNames(SiteUtilities.SELF_REG_COMPONENT_NAME).contains('Email')) {
+                newPersonAccount.put('PersonEmail', formInputs.get('Email'));
             }
+            if(formInputs.containsKey('MobilePhone') && SiteUtilities.getConfiguredFieldNames(SiteUtilities.SELF_REG_COMPONENT_NAME).contains('MobilePhone')) {
+                newPersonAccount.put('PersonMobilePhone', formInputs.get('MobilePhone'));
+            }
+            newPersonAccount.put('RecordTypeId', SiteUtilities.getPersonAccountRecordTypeId(SiteUtilities.convertToString(configurationOptions.get('personAccountRecordTypeId'))));
 
             //Fake up First/Last Name as its a required field when creating a Person Account... These aren't typically present if using Passwordless.
             //NOTE: Recommended to capture if using standard Self Registration or use a Login Flow to capture after login.
@@ -315,7 +372,7 @@ public with sharing class SiteRegistrationController {
             }
 
             newPersonAccounts.add(newPersonAccount);
-            SiteUtilities.messages.add('Person Account to create: ' + newPersonAccounts);
+            SiteUtilities.messages.add('Creating a Person Account for registration.');
             SObjectAccessDecision securityDecision = Security.stripInaccessible(AccessType.CREATABLE, newPersonAccounts);
             if(!securityDecision.getRemovedFields().isEmpty()) {
                 SiteUtilities.messages.add('The guest user does not have access to some fields. These fields will not be mapped to the Person Account: ' + securityDecision.getRemovedFields()); 
@@ -328,12 +385,12 @@ public with sharing class SiteRegistrationController {
             else {
                SiteUtilities.messages.add('Failed to create new Person Account record for registered user with submitted values. API Error: ' + srList.getErrors());
                SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(configurationOptions.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, null, null, null, SiteUtilities.OUTCOME_RECORD_CREATE_FAILED);
-               throw new AuraHandledException(SiteUtilities.convertToString(configurationOptions.get('errorOnCreate'))); 
+               throw SiteUtilities.createGuestException(SiteUtilities.convertToString(configurationOptions.get('errorOnCreate'))); 
             }
         } catch (Exception e) {
             SiteUtilities.messages.add('Failed to create new Person Account record for registered user with submitted values. API Error: ' + e.getMessage());
             SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(configurationOptions.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, null, null, null, SiteUtilities.OUTCOME_RECORD_CREATE_FAILED);
-            throw new AuraHandledException(SiteUtilities.convertToString(configurationOptions.get('errorOnCreate')));
+            throw SiteUtilities.createGuestException(SiteUtilities.convertToString(configurationOptions.get('errorOnCreate')));
         }
     }
 
@@ -353,7 +410,7 @@ public with sharing class SiteRegistrationController {
         else { //Object to create was set to blank which is not valid 
             SiteUtilities.messages.add('No record found for specified query. Create If Not found setting enabled but Object Type to Create is blank. Please check settings and change to Person Account or Contact.');
             SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(configurationOptions.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, null, null, null, SiteUtilities.OUTCOME_CONFIGURATION_ERROR);
-            throw new AuraHandledException('An unknown error has occurred, please contact us for further assistance.'); 
+            throw SiteUtilities.createGuestException('An unknown error has occurred, please contact us for further assistance.'); 
         }
     }
 
@@ -368,21 +425,22 @@ public with sharing class SiteRegistrationController {
         User user = new User();
         formInputs = convertFormDataToCorrectDataType(formInputs, configurationOptions, userObjectMetadata);
 
-        for(String fieldName : formInputs.keySet()) {
-            if(checkFieldExists(userObjectMetadata, fieldName)) {
-                user.put(fieldName, formInputs.get(fieldName));                   
-            }
-        }
+        copyAllowedFields(user, formInputs, userObjectMetadata);
 
         user.CommunityNickname = String.isBlank(user.CommunityNickname) ? 'SiteUser' + System.now().getTime() : user.CommunityNickname;
         user.FirstName = String.isBlank(user.FirstName) ? 'Site' : user.FirstName;
         user.LastName = String.isBlank(user.LastName) ? 'User' + System.now().getTime() : user.LastName;
         
-        String personPhone = SiteUtilities.convertToString(formInputs.get('PersonMobilePhone')); //Map the PersonMobilePhone field to the Mobile field.
-        user.MobilePhone = String.isBlank(user.MobilePhone) && String.isNotBlank(personPhone) ? personPhone : user.MobilePhone;
+        Set<String> allowedFields = SiteUtilities.getConfiguredFieldNames(SiteUtilities.SELF_REG_COMPONENT_NAME);
+        if(allowedFields.contains('PersonMobilePhone')) {
+            String personPhone = SiteUtilities.convertToString(formInputs.get('PersonMobilePhone'));
+            user.MobilePhone = String.isBlank(user.MobilePhone) && String.isNotBlank(personPhone) ? personPhone : user.MobilePhone;
+        }
 
-        String personEmail = SiteUtilities.convertToString(formInputs.get('PersonEmail')); //Map the PersonEmail field to the Email field.
-        user.Email = String.isBlank(user.Email) && String.isNotBlank(personEmail) ? personEmail : user.Email;
+        if(allowedFields.contains('PersonEmail')) {
+            String personEmail = SiteUtilities.convertToString(formInputs.get('PersonEmail'));
+            user.Email = String.isBlank(user.Email) && String.isNotBlank(personEmail) ? personEmail : user.Email;
+        }
         
         if(SiteUtilities.convertToBoolean(configurationOptions.get('enablePasswordlessLogin'))) {
             user.Email = String.isBlank(user.Email) ? user.MobilePhone + '@passwordlessexternaluser.com' : user.Email; 
@@ -423,10 +481,10 @@ public with sharing class SiteRegistrationController {
             * '[User already exists]': If a new Contact/Person Account is created because existing record wasn't found and the submitted email address matches a user.
             */
             if(e.getMessage().containsIgnoreCase('user already exists')) {
-                throw new AuraHandledException(SiteUtilities.convertToString(configurationOptions.get('portalRegistrationUserExists')));
+                throw SiteUtilities.createGuestException(SiteUtilities.convertToString(configurationOptions.get('portalRegistrationUserExists')));
             }
             else { //Anything else, show the generic message.
-                throw new AuraHandledException(SiteUtilities.convertToString(configurationOptions.get('portalRegistrationError')));
+                throw SiteUtilities.createGuestException(SiteUtilities.convertToString(configurationOptions.get('portalRegistrationError')));
             }
         }
         return userId;
@@ -462,12 +520,12 @@ public with sharing class SiteRegistrationController {
             if(startPageRef != null) {
                 pageUrl = startPageRef.getUrl();
             } else {
-                pageUrl = resolvedStartUrl;
+                pageUrl = String.isNotBlank(Site.getBaseSecureUrl()) ? Site.getBaseSecureUrl() : '/';
             }
         } catch (Exception e) {
             SiteUtilities.messages.add('There was a problem logging the user into the portal.' + ' Error: ' + e.getMessage());
             SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(configurationOptions.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, null, null, null, SiteUtilities.OUTCOME_LOGIN_FAILED);        
-            throw new AuraHandledException(SiteUtilities.convertToString(configurationOptions.get('portalLoginError')));
+            throw SiteUtilities.createGuestException(SiteUtilities.convertToString(configurationOptions.get('portalLoginError')));
         }
         SiteUtilities.messages.add('User successfully registered and was logged in.');
         return pageUrl;
@@ -540,7 +598,7 @@ public with sharing class SiteRegistrationController {
         List<sObject> recordList = new List<sObject>();
 
         Map<String, Schema.SObjectField> objectMetadata = getMetadataForObject(SiteUtilities.convertToString(configurationOptions.get('objectToQuery')));
-        formInputs = convertFormDataToCorrectDataType(formInputs, configurationOptions, objectMetadata);
+        formInputs = SiteUtilities.withPairedFieldBinds(convertFormDataToCorrectDataType(formInputs, configurationOptions, objectMetadata));
         
         //Configurable via the Access Level Mode setting. May affect what record is found based on org settings.
         //Default is 'System' which ignores FLS/Object settings. Use 'User' to enforce FLS/Object Sharing Settings for the Guest User within the Org.
@@ -551,7 +609,7 @@ public with sharing class SiteRegistrationController {
         catch(Exception e) {
             SiteUtilities.messages.add('There was a problem executing the specific query in the Custom Query property. Query used: ' + SiteUtilities.convertToString(configurationOptions.get('customQuery') + '. Error: ' + e.getMessage()));
             SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(configurationOptions.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, null, null, null, SiteUtilities.OUTCOME_QUERY_ERROR);
-            throw new AuraHandledException('An unknown error has occurred, please contact us for further assistance.'); 
+            throw SiteUtilities.createGuestException('An unknown error has occurred, please contact us for further assistance.'); 
         }
         
         if(!recordList.isEmpty() && recordList.size() == 1) {
@@ -564,7 +622,7 @@ public with sharing class SiteRegistrationController {
                     catch(SObjectException e) {
                         SiteUtilities.messages.add('AccountId was not present in the query, and is required when selecting records from the Contact object. Query used: ' + SiteUtilities.convertToString(configurationOptions.get('customQuery') + '. Error: ' + e.getMessage()));
                         SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(configurationOptions.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, null, null, null, SiteUtilities.OUTCOME_CONFIGURATION_ERROR);
-                        throw new AuraHandledException('An unknown error has occurred, please contact us for further assistance.');         
+                        throw SiteUtilities.createGuestException('An unknown error has occurred, please contact us for further assistance.');         
                     }
                 }
                 when 'Case' {
@@ -574,7 +632,7 @@ public with sharing class SiteRegistrationController {
                     catch(SObjectException e) {
                        SiteUtilities.messages.add('AccountId was not present in the query, and is required when selecting records from the Contact object. Query used: ' + SiteUtilities.convertToString(configurationOptions.get('customQuery') + '. Error: ' + e.getMessage()));
                        SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(configurationOptions.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, null, null, null, SiteUtilities.OUTCOME_CONFIGURATION_ERROR);
-                       throw new AuraHandledException('An unknown error has occurred, please contact us for further assistance.');         
+                       throw SiteUtilities.createGuestException('An unknown error has occurred, please contact us for further assistance.');         
                     }
                 }
                 when else {
@@ -585,7 +643,7 @@ public with sharing class SiteRegistrationController {
         else if(recordList.size() > 1) { //More than one record found on specified query
             SiteUtilities.messages.add('Multiple records found for specified query. Please check your custom query configuration. External Message: ' + configurationOptions.get('multipleRecordsFoundError') + ' Form Values: ' + formInputs);
             SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(configurationOptions.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.INFORMATION_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, null, null, null, SiteUtilities.OUTCOME_MULTIPLE_RECORDS_FOUND);        
-            throw new AuraHandledException(SiteUtilities.convertToString(configurationOptions.get('multipleRecordsFoundError'))); 
+            throw SiteUtilities.createGuestException(SiteUtilities.convertToString(configurationOptions.get('multipleRecordsFoundError'))); 
         }
         else if (SiteUtilities.convertToBoolean(configurationOptions.get('createNotFound'))) { //CreateIfNotFound = True, thus return Null here so we can go on to create a new record.
             return null;
@@ -593,7 +651,7 @@ public with sharing class SiteRegistrationController {
         else { //No record found on specified query and CreateIfNotFound = False 
             SiteUtilities.messages.add('No record found for specified query. Create If Not found setting not enabled. External Message: ' + configurationOptions.get('noRecordFoundError') + ' Form Values: ' + formInputs);
             SiteUtilities.createLogEntry(SiteUtilities.convertToBoolean(configurationOptions.get('loggingEnabled')), String.join(SiteUtilities.messages,'\n'), SiteUtilities.INFORMATION_LOG_TYPE, SiteUtilities.SELF_REG_COMPONENT_NAME, null, null, null, SiteUtilities.OUTCOME_NO_RECORD_FOUND);        
-            throw new AuraHandledException(SiteUtilities.convertToString(configurationOptions.get('noRecordFoundError'))); 
+            throw SiteUtilities.createGuestException(SiteUtilities.convertToString(configurationOptions.get('noRecordFoundError'))); 
         }
     }
 }

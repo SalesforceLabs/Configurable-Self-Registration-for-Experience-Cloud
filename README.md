@@ -48,25 +48,47 @@ The deprecated bundles cannot be removed from a managed package, so they remain 
 
 **Reconfiguration is two steps:**
 
-1. In Setup, edit the **Login Settings** and **Self Registration Settings** Custom Experience Cloud Setting records (and Custom Login Configuration / Custom Registration Configuration field records if you customised the form).
+1. Open the **Configurable Self Registration & Login** app > **Configuration** tab (or edit the **Login Settings** / **Self Registration Settings** Custom Experience Cloud Setting records and field mappings in Setup) to configure your settings.
 2. In Experience Builder, remove the deprecated component from the Login and/or Register page, add **SF Labs: Custom Login** or **SF Labs: Custom Self Registration**, and publish. There is nothing to set in the property panel.
 
 If you only install the package and do not swap the components, existing sites keep the deprecated bundles and login/registration stop working. If you swap the components but do not copy settings into Custom Metadata, you get the packaged defaults (including the sample Person Account query on Self Registration Settings), not your previous Builder configuration.
 
+## New Configuration Admin App
+
+v2.0 introduces a dedicated **Configuration** tab inside the **Configurable Self Registration & Login** Lightning app (`cmdtConfigurationAdmin` LWC) so admins can manage all Login and Self Registration Custom Metadata without manually editing records in Setup:
+
+* **Guided settings management** — Configure Site selection, Authentication mode (Password, Passwordless Email, or Passwordless SMS), Buttons & redirect, Logging, Record matching & creation (with Person Account vs Business Account / Contact toggle and Parent Account / Record Type pickers), and Error messages in one place.
+* **Per-site configuration & overrides** — Configure shared defaults (`ALL`) or select an individual Experience Cloud site to create site-specific settings and override individual field mappings without affecting other sites.
+* **Field mapping editor** — View, create, and edit Login and Self Registration form fields in a modal with collapsible sections for Field configuration, Validation, and Icons & CSS (including an SLDS 2 utility icon picker).
+* **Real-time deployment feedback** — Saving deploys Custom Metadata asynchronously and subscribes to the new `Experience_Cloud_CMDT_Deploy__e` Platform Event to refresh automatically when the deployment finishes.
+* **Dedicated admin permission set** — Assign **Custom Self Registration & Login Configuration - Internal Access** (`Custom_Experience_Cloud_Configuration_Access`, which includes the `Manage_Experience_Cloud_Auth_Configuration` custom permission) to admins who should have access to the Configuration tab.
+
+<!-- SCREENSHOT PLACEHOLDER: docs/images/admin-app-overview.png
+     What to capture: Full view of the "Configurable Self Registration & Login" app on the "Configuration" tab showing the Save/Refresh buttons and accordion sections. -->
+> **[Screenshot Placeholder: `/docs/images/admin-app-overview.png`]** — *Configuration tab in the Configurable Self Registration & Login app.*
+
+## Email Domain Validation (Self Registration)
+
+Self Registration now supports validating email domains during sign-up:
+
+* **Global Apex interface (`EmailDomainValidator`)** — Implement `isEmailAccepted(String emailAddress)` in a custom Apex class to enforce custom domain rules, or use the packaged **`BlockedEmailDomainValidator`** class.
+* **Configurable blocklist** — Set **Email Domain Validator Class** and **Blocked Email Domains** (line- or comma-separated domains; subdomains are also blocked) on Self Registration Settings or in the Configuration app.
+* **Per-field validation message** — Enable **Validate Email Domain** and set **Email Domain Validation Message** on any Custom Registration Configuration field mapping to control which field(s) are checked and what message is shown on rejection.
+
 ## Custom Experience Cloud Setting records
 
-| Record label | Developer name | Type | Used by |
-| :--- | :--- | :--- | :--- |
-| Login Logging | `Login_Logging` | Login | SF Labs: Custom Login |
-| Self Registration Logging | `Self_Registration_Logging` | Self Registration | SF Labs: Custom Self Registration |
+| Record label | Developer name | Type | Portal Name | Used by |
+| :--- | :--- | :--- | :--- | :--- |
+| Login Logging | `Login_Logging` | Login | `ALL` | SF Labs: Custom Login |
+| Self Registration Logging | `Self_Registration_Logging` | Self Registration | `ALL` | SF Labs: Custom Self Registration |
 
-Apex loads these records by Type and Developer Name together (`Login` / `Login_Logging`, and `Self Registration` / `Self_Registration_Logging`). Form fields continue to be defined on **Custom Login Configuration** and **Custom Registration Configuration**.
+Apex loads the record whose Type matches and whose **Portal Name** is the current site's Site API Name. Sites without their own record use the `ALL` record, so the packaged settings work until you configure a site of your own in the configuration app. Form fields continue to be defined on **Custom Login Configuration** and **Custom Registration Configuration**.
 
 ## Logging outcomes and dashboard
 
 Experience Cloud Log and Experience Cloud Event now include an **Outcome** picklist so reports can show *why* a login or registration succeeded or failed, not only Error vs Information.
 
-Outcome values include: Login Success, Login Failed, Registration Success, Username Exists, Username Not Found, Invalid Password, User Frozen, Password Lockout, Password Validation Failed, Record Create Failed, User Create Failed, Record Delete Failed, Query Error, Configuration Error, No Record Found, Multiple Records Found, Verification Sent, Verification Send Failed, Verification Failed, Verification Success.
+Outcome values include: Login Success, Login Failed, Registration Success, Username Exists, Username Not Found, Invalid Password, User Frozen, Password Lockout, Password Validation Failed, Record Create Failed, User Create Failed, Query Error, Configuration Error, No Record Found, Multiple Records Found, Verification Sent, Verification Send Failed, Verification Failed, Verification Success.
 
 The **Experience Cloud Logging** dashboard has been rebuilt around this field. New reports (mostly last 30 days):
 

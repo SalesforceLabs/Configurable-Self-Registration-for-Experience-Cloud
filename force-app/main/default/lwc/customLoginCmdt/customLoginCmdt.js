@@ -76,8 +76,12 @@ export default class CustomLoginCmdt extends LightningElement {
 
     renderedCallback() {
         //Add keypress "enter" listener to the last element on the page to allow for submitting the form with the keyboard
-        if(this.template.querySelector('lightning-input[data-last=true]')) {
-            this.template.querySelector('lightning-input[data-last=true]').addEventListener("keydown", (e) => {this.handleEnter(e)});
+        if(!this._enterBound) {
+            const lastInput = this.template.querySelector('lightning-input[data-last=true]');
+            if(lastInput) {
+                this._enterBound = true;
+                lastInput.addEventListener("keydown", (e) => {this.handleEnter(e)});
+            }
         }
 
         //Dispatch a change event on the Id field so it is submitted back to Salesforce.
@@ -147,6 +151,9 @@ export default class CustomLoginCmdt extends LightningElement {
     }
 
     handleSignUpClick(event) {
+        if(this.isButtonDisabled) {
+            return;
+        }
         this._resetServerError();
 
         if(this._areAllInputFieldsValid()) {
@@ -161,7 +168,7 @@ export default class CustomLoginCmdt extends LightningElement {
                 verifyUser({formInputs: JSON.stringify(this.formInputs), componentName: COMPONENT_NAME, startUrl: startUrl}).then((result) => {
                     this.registerResults = JSON.parse(result);
                     this.pageUrl = this.registerResults.registerResult[0].pageUrl;
-                    window.location.href = this.pageUrl;
+                    this._redirectIfSafe(this.pageUrl);
                 }).catch((error) => {
                     this.handleSubmit(false, this.displaySettings.buttonAwaitingCodeMessage, false);
                     this._setServerError(error.body.message);
@@ -180,7 +187,7 @@ export default class CustomLoginCmdt extends LightningElement {
                         this.handleSubmit(false, this.displaySettings.buttonAwaitingCodeMessage, false);
                     }
                     else { //Standard username/password login.
-                        window.location.href = this.pageUrl;
+                        this._redirectIfSafe(this.pageUrl);
                     }
                 }).catch((error) => {
                     this.handleSubmit(false, this.displaySettings.buttonLabel, false);
@@ -214,5 +221,41 @@ export default class CustomLoginCmdt extends LightningElement {
             return null;
         }
         return this.urlParameters.startURL || this.urlParameters.startUrl || null;
+    }
+
+    _isSafeRedirectUrl(url) {
+        if(!url || typeof url !== 'string') {
+            return false;
+        }
+        try {
+            const parsed = new URL(url, window.location.origin);
+            return parsed.protocol === 'https:' && this._allowedOrigins().includes(parsed.origin);
+        }
+        catch(e) {
+            return false;
+        }
+    }
+
+    //The page origin, plus the site origin from Apex in case the site is served on more than one domain.
+    _allowedOrigins() {
+        const origins = [window.location.origin];
+        try {
+            if(this.displaySettings.siteBaseUrl) {
+                origins.push(new URL(this.displaySettings.siteBaseUrl).origin);
+            }
+        }
+        catch(e) {
+            //Ignore a malformed base URL and fall back to the page origin.
+        }
+        return origins;
+    }
+
+    _redirectIfSafe(url) {
+        if(this._isSafeRedirectUrl(url)) {
+            window.location.href = url;
+            return;
+        }
+        this.handleSubmit(false, this.displaySettings.buttonLabel, false);
+        this._setServerError('There was a problem completing your request. Please try again later.');
     }
 }

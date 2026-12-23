@@ -13,19 +13,19 @@ public with sharing class CmdtConfigurationController {
     public static final String SETTINGS_METADATA_TYPE = 'Custom_Experience_Cloud_Setting';
     public static final String LOGIN_MAPPING_TYPE = 'Custom_Login_Configuration';
     public static final String REGISTRATION_MAPPING_TYPE = 'Custom_Registration_Configuration';
-    public static final String DEFAULT_LOGIN_SETTINGS_DEV_NAME = 'Login_Settings';
-    public static final String DEFAULT_SELF_REG_SETTINGS_DEV_NAME = 'Self_Registration_Settings';
+    public static final String DEFAULT_LOGIN_SETTINGS_DEV_NAME = SiteUtilities.LOGIN_LOGGING_RECORD;
+    public static final String DEFAULT_SELF_REG_SETTINGS_DEV_NAME = SiteUtilities.SELF_REG_LOGGING_RECORD;
+    public static final String CONFIGURATION_PERMISSION = 'Manage_Experience_Cloud_Auth_Configuration';
     public static final String MODE_PASSWORD = 'password';
     public static final String MODE_PASSWORDLESS_EMAIL = 'passwordless-email';
     public static final String MODE_PASSWORDLESS_SMS = 'passwordless-sms';
 
-    private static final Set<String> PASSWORD_FIELD_NAMES = new Set<String>{'password', 'confirmPassword'};
+    private static final Set<String> PASSWORD_FIELD_NAMES = new Set<String>{'password', 'confirmPassword', 'FirstName', 'LastName'};
     private static final Set<String> LOGIN_PASSWORD_FIELD_NAMES = new Set<String>{'password'};
     private static final Set<String> SELF_REG_PASSWORD_FIELD_NAMES = new Set<String>{'password', 'confirmPassword'};
     private static final Set<String> PASSWORDLESS_FIELD_NAMES = new Set<String>{'identifier', 'verificationCode'};
     private static final Set<String> PASSWORDLESS_SMS_FIELD_NAMES = new Set<String>{'MobilePhone', 'PersonMobilePhone', 'countryCode'};
     private static final Set<String> EMAIL_FIELD_NAMES = new Set<String>{'Email', 'PersonEmail'};
-    private static final Pattern PERSON_ACCOUNT_FIELD_PATTERN = Pattern.compile('^Person[A-Z].*');
     private static final Set<String> COMMUNITY_PROFILE_USER_TYPES = new Set<String>{
         'CspLitePortal', 'PowerCustomerSuccess', 'PowerPartner', 'CustomerSuccess'
     };
@@ -44,6 +44,7 @@ public with sharing class CmdtConfigurationController {
     };
 
     private static final Map<String, String> SETTINGS_FIELD_MAP = new Map<String, String>{
+        'type' => 'Type__c',
         'loggingEnabled' => 'Enable__c',
         'buttonLabel' => 'Button_Label__c',
         'buttonWaitingMessage' => 'Button_Waiting_Message__c',
@@ -60,6 +61,8 @@ public with sharing class CmdtConfigurationController {
         'customQuery' => 'Custom_Query__c',
         'accessLevelMode' => 'Access_Level_Mode__c',
         'sendEmailConfirmation' => 'Send_Email_Confirmation__c',
+        'emailDomainValidatorClass' => 'Email_Domain_Validator_Class__c',
+        'blockedEmailDomains' => 'Blocked_Email_Domains__c',
         'passwordMatchError' => 'Password_Match_Error__c',
         'usernameTakenMessage' => 'Username_Taken_Message__c',
         'noRecordFoundError' => 'No_Record_Found_Error__c',
@@ -71,7 +74,8 @@ public with sharing class CmdtConfigurationController {
         'createNotFound' => 'Create_Not_Found__c',
         'objectCreateType' => 'Object_Create_Type__c',
         'personAccountRecordTypeId' => 'Person_Account_Record_Type__c',
-        'accountId' => 'Account_Id__c'
+        'accountId' => 'Account_Id__c',
+        'portalName' => 'Portal_Name__c'
     };
 
     private static final Map<String, String> MAPPING_FIELD_MAP = new Map<String, String>{
@@ -105,14 +109,16 @@ public with sharing class CmdtConfigurationController {
         'fieldValidationRegex' => 'Field_Validation_REGEX__c',
         'fieldRequired' => 'Field_Required__c',
         'fieldRequiredMessage' => 'Field_Required_Message__c',
-        'fieldHelpText' => 'Field_Help_Text__c'
+        'fieldHelpText' => 'Field_Help_Text__c',
+        'validateEmailDomain' => 'Validate_Email_Domain__c',
+        'emailDomainValidationMessage' => 'Email_Domain_Validation_Message__c'
     };
 
     private static final Set<String> BOOLEAN_SETTINGS_FIELDS = new Set<String>{
         'loggingEnabled', 'enablePasswordlessLogin', 'sendEmailConfirmation', 'createNotFound'
     };
     private static final Set<String> BOOLEAN_MAPPING_FIELDS = new Set<String>{
-        'active', 'fieldShowIcon', 'fieldAllowAutoComplete', 'fieldRequired'
+        'active', 'fieldShowIcon', 'fieldAllowAutoComplete', 'fieldRequired', 'validateEmailDomain'
     };
     private static final Set<String> NUMBER_MAPPING_FIELDS = new Set<String>{
         'displayOrder', 'fieldMinLength', 'fieldMaxLength'
@@ -173,7 +179,7 @@ public with sharing class CmdtConfigurationController {
 
     /**
      * @description Returns community-licence profiles that are members of the selected Experience Cloud site.
-     * @param networkId the Network Id of the site
+     * @param networkId the Network Id of the site, or ALL for profiles that are members of every site
      */
     @AuraEnabled
     public static List<Map<String, String>> getMemberProfilesForSite(String networkId) {
@@ -191,16 +197,21 @@ public with sharing class CmdtConfigurationController {
 
     /**
      * @description Loads the Custom Experience Cloud Setting record and field mappings for Login or Self Registration.
+     * A site without its own record gets the ALL record's values, flagged as not yet existing, so Save creates the site record.
+     * @param componentType 'Login' or 'Self Registration'
+     * @param portalName the Site API name, or ALL (the default when blank)
      */
     @AuraEnabled
-    public static Map<String, Object> getConfiguration(String componentType) {
+    public static Map<String, Object> getConfiguration(String componentType, String portalName) {
         try {
             assertInternalUser();
             String resolvedType = resolveComponentType(componentType);
+            String resolvedPortal = resolvePortalName(portalName);
 
             Map<String, Object> payload = new Map<String, Object>();
             payload.put('componentType', resolvedType);
-            payload.put('settings', getSettingsMap(resolvedType));
+            payload.put('portalName', resolvedPortal);
+            payload.put('settings', getSettingsMap(resolvedType, resolvedPortal));
             payload.put('mappings', getMappingMaps(resolvedType));
             payload.put('authenticationMode', deriveAuthenticationMode((Map<String, Object>) payload.get('settings')));
             return payload;
@@ -216,7 +227,7 @@ public with sharing class CmdtConfigurationController {
     /**
      * @description Deploys the Custom Experience Cloud Setting record for the selected component.
      * @param componentType 'Login' or 'Self Registration'
-     * @param settingsJson JSON object of camelCase setting keys
+     * @param settingsJson JSON object of camelCase setting keys, including portalName (ALL when blank)
      */
     @AuraEnabled
     public static DeployResult saveComponentSettings(String componentType, String settingsJson) {
@@ -224,16 +235,10 @@ public with sharing class CmdtConfigurationController {
             assertInternalUser();
             String resolvedType = resolveComponentType(componentType);
             Map<String, Object> settings = parseJsonObject(settingsJson, 'Component settings');
+            String portalName = resolvePortalName(convertToString(settings.get('portalName')));
             validateComponentSettings(resolvedType, settings);
 
-            String developerName = resolveSettingsDeveloperName(resolvedType, settings);
-            String masterLabel = String.isNotBlank(convertToString(settings.get('masterLabel')))
-                ? convertToString(settings.get('masterLabel'))
-                : (resolvedType == LOGIN_COMPONENT_NAME ? 'Login Settings' : 'Self Registration Settings');
-
-            settings.put('type', resolvedType);
-            Metadata.CustomMetadata record = buildCustomMetadata(SETTINGS_METADATA_TYPE, developerName, masterLabel, settings, SETTINGS_FIELD_MAP, BOOLEAN_SETTINGS_FIELDS, new Set<String>());
-            return enqueueDeployment(new List<Metadata.CustomMetadata>{ record });
+            return enqueueDeployment(new List<Metadata.CustomMetadata>{ buildSettingsRecord(resolvedType, settings, portalName) });
         }
         catch (CmdtConfigurationException ex) {
             throw new AuraHandledException(ex.getMessage());
@@ -243,6 +248,80 @@ public with sharing class CmdtConfigurationController {
         }
         catch (Exception ex) {
             throw new AuraHandledException('Unable to save component settings. ' + ex.getMessage());
+        }
+    }
+
+    /**
+     * @description Deploys the Login and Self Registration settings records together with the selected
+     * authentication mode in a single deployment, so one Save in the admin utility produces one job.
+     * @param loginSettingsJson JSON object of camelCase Login setting keys
+     * @param selfRegSettingsJson JSON object of camelCase Self Registration setting keys
+     * @param mode password | passwordless-email | passwordless-sms
+     * @param optionsJson optional JSON with portalName (ALL when blank), passwordlessProfileId and passwordless message fields
+     */
+    @AuraEnabled
+    public static DeployResult saveAllSettings(String loginSettingsJson, String selfRegSettingsJson, String mode, String optionsJson) {
+        try {
+            assertInternalUser();
+            String resolvedMode = (mode == null) ? '' : mode.trim();
+            if (!VALID_MODES.contains(resolvedMode)) {
+                throw new CmdtConfigurationException('Choose Password, Passwordless (Email) or Passwordless (SMS).');
+            }
+
+            Map<String, Object> options = String.isBlank(optionsJson) ? new Map<String, Object>() : parseJsonObject(optionsJson, 'Authentication mode options');
+            String portalName = resolvePortalName(convertToString(options.get('portalName')));
+            Map<String, Object> loginSettings = parseJsonObject(loginSettingsJson, 'Login settings');
+            Map<String, Object> selfRegSettings = parseJsonObject(selfRegSettingsJson, 'Self Registration settings');
+
+            Boolean passwordless = resolvedMode != MODE_PASSWORD;
+            Boolean smsMode = resolvedMode == MODE_PASSWORDLESS_SMS;
+            String passwordlessMethod = smsMode ? 'SMS' : 'Email';
+
+            if (smsMode && SiteUtilities.checkSMSLicence() == 0) {
+                throw new CmdtConfigurationException('SMS passwordless login requires the Identity Verification Credits licence. Enable the licence or choose Email.');
+            }
+
+            String passwordlessProfileId = firstNonBlank(
+                convertToString(options.get('passwordlessProfileId')),
+                convertToString(selfRegSettings.get('passwordlessProfileId'))
+            );
+
+            if (passwordless) {
+                try {
+                    SiteUtilities.getProfileId(passwordlessProfileId);
+                }
+                catch (SiteUtilities.ComponentSettingsException ex) {
+                    throw new CmdtConfigurationException(ex.getMessage());
+                }
+            }
+
+            applyAuthenticationMode(loginSettings, passwordless, passwordlessMethod, null, options);
+            applyAuthenticationMode(selfRegSettings, passwordless, passwordlessMethod, passwordlessProfileId, options);
+
+            validateComponentSettings(LOGIN_COMPONENT_NAME, loginSettings);
+            validateComponentSettings(SELF_REG_COMPONENT_NAME, selfRegSettings);
+
+            List<Metadata.CustomMetadata> toDeploy = new List<Metadata.CustomMetadata>{
+                buildSettingsRecord(LOGIN_COMPONENT_NAME, loginSettings, portalName),
+                buildSettingsRecord(SELF_REG_COMPONENT_NAME, selfRegSettings, portalName)
+            };
+
+            List<String> warnings = new List<String>();
+            addModeMappingChanges(LOGIN_COMPONENT_NAME, portalName, passwordless, smsMode, loginSettings, toDeploy, warnings);
+            addModeMappingChanges(SELF_REG_COMPONENT_NAME, portalName, passwordless, smsMode, selfRegSettings, toDeploy, warnings);
+
+            DeployResult result = enqueueDeployment(toDeploy);
+            result.warnings = warnings;
+            return result;
+        }
+        catch (CmdtConfigurationException ex) {
+            throw new AuraHandledException(ex.getMessage());
+        }
+        catch (AuraHandledException ex) {
+            throw ex;
+        }
+        catch (Exception ex) {
+            throw new AuraHandledException('Unable to save the configuration. ' + ex.getMessage());
         }
     }
 
@@ -258,12 +337,13 @@ public with sharing class CmdtConfigurationController {
             String resolvedType = resolveComponentType(componentType);
             Map<String, Object> mapping = parseJsonObject(mappingJson, 'Field mapping');
             validateMapping(mapping);
+            assertMappingPortal(resolvedType, mapping);
 
             String developerName = convertToString(mapping.get('developerName'));
             String masterLabel = convertToString(mapping.get('masterLabel'));
             String metadataType = mappingTypeName(resolvedType);
 
-            Metadata.CustomMetadata record = buildCustomMetadata(metadataType, developerName, masterLabel, mapping, MAPPING_FIELD_MAP, BOOLEAN_MAPPING_FIELDS, NUMBER_MAPPING_FIELDS);
+            Metadata.CustomMetadata record = buildCustomMetadata(metadataType, developerName, masterLabel, mapping, mappingFieldMap(resolvedType), BOOLEAN_MAPPING_FIELDS, NUMBER_MAPPING_FIELDS);
             return enqueueDeployment(new List<Metadata.CustomMetadata>{ record });
         }
         catch (CmdtConfigurationException ex) {
@@ -283,7 +363,7 @@ public with sharing class CmdtConfigurationController {
      * mapping records that belong to each mode. Passwordless Self Registration also stores the site member profile.
      * @param componentType 'Login' or 'Self Registration'. Ignored when optionsJson.applyToBoth is true.
      * @param mode password | passwordless-email | passwordless-sms
-     * @param optionsJson optional JSON with applyToBoth, passwordlessProfileId and passwordless message fields
+     * @param optionsJson optional JSON with applyToBoth, portalName (ALL when blank), passwordlessProfileId and passwordless message fields
      */
     @AuraEnabled
     public static DeployResult switchAuthenticationMode(String componentType, String mode, String optionsJson) {
@@ -291,6 +371,7 @@ public with sharing class CmdtConfigurationController {
             assertInternalUser();
             String resolvedMode = (mode == null) ? '' : mode.trim();
             Map<String, Object> options = String.isBlank(optionsJson) ? new Map<String, Object>() : parseJsonObject(optionsJson, 'Authentication mode options');
+            String portalName = resolvePortalName(convertToString(options.get('portalName')));
 
             if (!VALID_MODES.contains(resolvedMode)) {
                 throw new CmdtConfigurationException('Choose Password, Passwordless (Email) or Passwordless (SMS).');
@@ -314,7 +395,7 @@ public with sharing class CmdtConfigurationController {
                 componentTypes.add(resolveComponentType(componentType));
             }
 
-            Map<String, Object> selfRegSettings = getSettingsMap(SELF_REG_COMPONENT_NAME);
+            Map<String, Object> selfRegSettings = getSettingsMap(SELF_REG_COMPONENT_NAME, portalName);
             String passwordlessProfileId = firstNonBlank(
                 convertToString(options.get('passwordlessProfileId')),
                 convertToString(selfRegSettings.get('passwordlessProfileId'))
@@ -335,6 +416,7 @@ public with sharing class CmdtConfigurationController {
             for (String resolvedType : componentTypes) {
                 addAuthenticationModeChanges(
                     resolvedType,
+                    portalName,
                     passwordless,
                     smsMode,
                     passwordlessMethod,
@@ -362,6 +444,7 @@ public with sharing class CmdtConfigurationController {
 
     private static void addAuthenticationModeChanges(
         String resolvedType,
+        String portalName,
         Boolean passwordless,
         Boolean smsMode,
         String passwordlessMethod,
@@ -370,26 +453,21 @@ public with sharing class CmdtConfigurationController {
         List<Metadata.CustomMetadata> toDeploy,
         List<String> warnings
     ) {
-        Map<String, Object> currentSettings = getSettingsMap(resolvedType);
+        Map<String, Object> currentSettings = getSettingsMap(resolvedType, portalName);
         if (!SiteUtilities.convertToBoolean(currentSettings.get('exists'))) {
-            throw new CmdtConfigurationException('No Custom Experience Cloud Setting record was found for ' + resolvedType + '. Save component settings first.');
+            String scope = portalName == SiteUtilities.ALL_PORTALS ? '' : ' for site ' + portalName;
+            throw new CmdtConfigurationException('No Custom Experience Cloud Setting record was found for ' + resolvedType + scope + '. Save component settings first.');
         }
 
-        Map<String, Object> settingsUpdate = new Map<String, Object>{
-            'enablePasswordlessLogin' => passwordless,
-            'passwordlessMethod' => passwordlessMethod
-        };
-        if (resolvedType == SELF_REG_COMPONENT_NAME && String.isNotBlank(passwordlessProfileId)) {
-            settingsUpdate.put('passwordlessProfileId', passwordlessProfileId);
-        }
-        String failedCodeMessage = convertToString(options.get('failedCodeVerificationMessage'));
-        if (String.isNotBlank(failedCodeMessage)) {
-            settingsUpdate.put('failedCodeVerificationMessage', failedCodeMessage);
-        }
-        String sendCodeError = convertToString(options.get('portalErrorSendVerificationCode'));
-        if (String.isNotBlank(sendCodeError)) {
-            settingsUpdate.put('portalErrorSendVerificationCode', sendCodeError);
-        }
+        Map<String, Object> settingsUpdate = new Map<String, Object>();
+        applyAuthenticationMode(
+            settingsUpdate,
+            passwordless,
+            passwordlessMethod,
+            resolvedType == SELF_REG_COMPONENT_NAME ? passwordlessProfileId : null,
+            options
+        );
+
         toDeploy.add(buildCustomMetadata(
             SETTINGS_METADATA_TYPE,
             convertToString(currentSettings.get('developerName')),
@@ -400,6 +478,157 @@ public with sharing class CmdtConfigurationController {
             new Set<String>()
         ));
 
+        if (resolvedType == SELF_REG_COMPONENT_NAME) {
+            String customQueryModeError = SiteUtilities.customQueryModeError(convertToString(currentSettings.get('customQuery')), passwordless, smsMode);
+            if (String.isNotBlank(customQueryModeError)) {
+                warnings.add(resolvedType + ': ' + customQueryModeError);
+            }
+        }
+
+        addModeMappingChanges(resolvedType, portalName, passwordless, smsMode, currentSettings, toDeploy, warnings);
+    }
+
+    /**
+     * @description Overlays the selected authentication mode onto a settings map. The passwordless profile is
+     * only stored on Self Registration, and the verification messages are only applied when supplied.
+     */
+    private static void applyAuthenticationMode(
+        Map<String, Object> settings,
+        Boolean passwordless,
+        String passwordlessMethod,
+        String passwordlessProfileId,
+        Map<String, Object> options
+    ) {
+        settings.put('enablePasswordlessLogin', passwordless);
+        settings.put('passwordlessMethod', passwordlessMethod);
+
+        if (String.isNotBlank(passwordlessProfileId)) {
+            settings.put('passwordlessProfileId', passwordlessProfileId);
+        }
+        String failedCodeMessage = convertToString(options.get('failedCodeVerificationMessage'));
+        if (String.isNotBlank(failedCodeMessage)) {
+            settings.put('failedCodeVerificationMessage', failedCodeMessage);
+        }
+        String sendCodeError = convertToString(options.get('portalErrorSendVerificationCode'));
+        if (String.isNotBlank(sendCodeError)) {
+            settings.put('portalErrorSendVerificationCode', sendCodeError);
+        }
+    }
+
+    /**
+     * @description Activates the mapping records the selected mode needs, deactivates the portal's own mode mappings the
+     * mode does not use, and collects a warning for any expected mapping record that is missing. Only mappings saved for
+     * the portal being configured are deactivated, so saving a site never turns off an ALL mapping.
+     * @param settings the component settings being saved. Self Registration's Object Create Type decides whether Person* mappings stay active.
+     */
+    private static void addModeMappingChanges(
+        String resolvedType,
+        String portalName,
+        Boolean passwordless,
+        Boolean smsMode,
+        Map<String, Object> settings,
+        List<Metadata.CustomMetadata> toDeploy,
+        List<String> warnings
+    ) {
+        String objectName = mappingObjectApiName(resolvedType);
+        String mappingQuery = 'SELECT DeveloperName, MasterLabel, Field_Name__c, Active__c, Portal_API_Name__c FROM ' + objectName +
+            ' WHERE Portal_API_Name__c = :portalName OR Portal_API_Name__c = \'ALL\' WITH USER_MODE ORDER BY Display_Order__c ASC NULLS LAST';
+        List<SObject> mappings = Database.query(mappingQuery);
+
+        String registrationModel = resolvedType == SELF_REG_COMPONENT_NAME && settings != null
+            ? convertToString(settings.get('objectCreateType'))
+            : null;
+        Map<String, Set<String>> sitesUsingAllMappings = new Map<String, Set<String>>();
+        if (String.isNotBlank(registrationModel) && portalName == SiteUtilities.ALL_PORTALS) {
+            List<Custom_Experience_Cloud_Setting__mdt> selfRegSettings = [
+                SELECT DeveloperName, Portal_Name__c, Object_Create_Type__c
+                FROM Custom_Experience_Cloud_Setting__mdt
+                WHERE Type__c = :SELF_REG_COMPONENT_NAME
+                WITH USER_MODE
+            ];
+            List<SObject> allSiteMappings = Database.query(
+                'SELECT Field_Name__c, Portal_API_Name__c FROM ' + objectName + ' WITH USER_MODE'
+            );
+            sitesUsingAllMappings = sitesUsingAllMappingsInTheirModel(selfRegSettings, allSiteMappings);
+        }
+
+        addMappingActiveChanges(resolvedType, portalName, mappings, passwordless, smsMode, registrationModel, sitesUsingAllMappings, toDeploy, warnings);
+    }
+
+    /**
+     * @description Finds the sites with their own Self Registration settings that inherit an ALL mapping (no mapping of their own for
+     * the field) and whose Object Create Type still uses it, e.g. a Person Account site using the ALL PersonEmail mapping, or a Contact
+     * site using the ALL Email mapping. Those ALL mappings must stay active when the ALL default moves to the other model.
+     * @return site names keyed by lower case Field API Name.
+     */
+    @TestVisible
+    private static Map<String, Set<String>> sitesUsingAllMappingsInTheirModel(
+        List<Custom_Experience_Cloud_Setting__mdt> selfRegSettings,
+        List<SObject> mappings
+    ) {
+        Map<String, String> modelBySite = new Map<String, String>();
+        for (Custom_Experience_Cloud_Setting__mdt setting : selfRegSettings) {
+            if (!SiteUtilities.isAllPortalsSetting(setting)) {
+                modelBySite.put(setting.Portal_Name__c, setting.Object_Create_Type__c);
+            }
+        }
+
+        Map<String, String> allFieldNamesByKey = new Map<String, String>();
+        Map<String, Set<String>> ownFieldKeysBySite = new Map<String, Set<String>>();
+        for (SObject mapping : mappings) {
+            String fieldName = convertToString(mapping.get('Field_Name__c'));
+            String portal = convertToString(mapping.get('Portal_API_Name__c'));
+            if (String.isBlank(fieldName)) {
+                continue;
+            }
+            if (portal == SiteUtilities.ALL_PORTALS) {
+                allFieldNamesByKey.put(fieldName.toLowerCase(), fieldName);
+            }
+            else if (modelBySite.containsKey(portal)) {
+                if (!ownFieldKeysBySite.containsKey(portal)) {
+                    ownFieldKeysBySite.put(portal, new Set<String>());
+                }
+                ownFieldKeysBySite.get(portal).add(fieldName.toLowerCase());
+            }
+        }
+
+        Map<String, Set<String>> sitesByField = new Map<String, Set<String>>();
+        for (String site : modelBySite.keySet()) {
+            Set<String> ownFieldKeys = ownFieldKeysBySite.containsKey(site) ? ownFieldKeysBySite.get(site) : new Set<String>();
+            Set<String> siteFieldKeys = new Set<String>(allFieldNamesByKey.keySet());
+            siteFieldKeys.addAll(ownFieldKeys);
+            for (String fieldKey : allFieldNamesByKey.keySet()) {
+                if (ownFieldKeys.contains(fieldKey)
+                    || SiteUtilities.isFieldShownInModel(allFieldNamesByKey.get(fieldKey), modelBySite.get(site), siteFieldKeys) == false) {
+                    continue;
+                }
+                if (!sitesByField.containsKey(fieldKey)) {
+                    sitesByField.put(fieldKey, new Set<String>());
+                }
+                sitesByField.get(fieldKey).add(site);
+            }
+        }
+        return sitesByField;
+    }
+
+    /**
+     * @param registrationModel Self Registration's Object Create Type, or blank for Login. A Person Account model activates each Person*
+     * mapping and deactivates its standard pair (PersonEmail / Email); any other model activates the standard field and deactivates Person*.
+     * @param sitesUsingAllMappings sites that still use an ALL mapping in their own model, keyed by lower case Field API Name.
+     * Those ALL mappings are kept active and reported in a warning.
+     */
+    @TestVisible
+    private static void addMappingActiveChanges(
+        String resolvedType,
+        String portalName,
+        List<SObject> mappings,
+        Boolean passwordless,
+        Boolean smsMode,
+        String registrationModel,
+        Map<String, Set<String>> sitesUsingAllMappings,
+        List<Metadata.CustomMetadata> toDeploy,
+        List<String> warnings
+    ) {
         Set<String> expectedPassword = new Set<String>(
             resolvedType == LOGIN_COMPONENT_NAME ? LOGIN_PASSWORD_FIELD_NAMES : SELF_REG_PASSWORD_FIELD_NAMES
         );
@@ -407,49 +636,58 @@ public with sharing class CmdtConfigurationController {
         Set<String> expectedSms = new Set<String>{'MobilePhone', 'countryCode'};
         Set<String> expectedEmail = new Set<String>{'Email'};
 
-        String objectName = mappingObjectApiName(resolvedType);
-        String mappingQuery = 'SELECT DeveloperName, MasterLabel, Field_Name__c, Active__c FROM ' + objectName + ' WITH USER_MODE ORDER BY Display_Order__c ASC NULLS LAST';
-        List<SObject> mappings = Database.query(mappingQuery);
+        //The site's own mapping is the one its form uses, so it is the one to activate.
+        Map<String, SObject> mappingByField = new Map<String, SObject>();
+        for (SObject mapping : mappings) {
+            String fieldName = convertToString(mapping.get('Field_Name__c'));
+            Boolean isSiteMapping = convertToString(mapping.get('Portal_API_Name__c')) != SiteUtilities.ALL_PORTALS;
+            if (isSiteMapping || !mappingByField.containsKey(fieldName)) {
+                mappingByField.put(fieldName, mapping);
+            }
+        }
+
+        Set<String> fieldKeys = new Set<String>();
+        for (String fieldName : mappingByField.keySet()) {
+            if (String.isNotBlank(fieldName)) {
+                fieldKeys.add(fieldName.toLowerCase());
+            }
+        }
+
+        for (SObject mapping : mappingByField.values()) {
+            String fieldName = convertToString(mapping.get('Field_Name__c'));
+            //PersonEmail and PersonMobilePhone satisfy the Email and MobilePhone a mode expects.
+            for (String expectedName : new List<String>{ fieldName, SiteUtilities.standardFieldFor(fieldName) }) {
+                expectedPassword.remove(expectedName);
+                expectedPasswordless.remove(expectedName);
+                expectedSms.remove(expectedName);
+                expectedEmail.remove(expectedName);
+            }
+
+            Boolean shownInMode = SiteUtilities.isFieldShownInMode(fieldName, passwordless, smsMode);
+            Boolean shownInModel = SiteUtilities.isFieldShownInModel(fieldName, registrationModel, fieldKeys);
+            Boolean needed = (shownInMode == true || shownInModel == true) && shownInMode != false && shownInModel != false;
+            if (needed && !SiteUtilities.convertToBoolean(mapping.get('Active__c'))) {
+                toDeploy.add(buildActiveUpdate(resolvedType, mapping, true));
+            }
+        }
 
         for (SObject mapping : mappings) {
             String fieldName = convertToString(mapping.get('Field_Name__c'));
-            Boolean currentActive = SiteUtilities.convertToBoolean(mapping.get('Active__c'));
-            Boolean nextActive = currentActive;
-            Boolean managed = false;
-
-            if (PASSWORD_FIELD_NAMES.contains(fieldName)) {
-                nextActive = !passwordless;
-                managed = true;
-                expectedPassword.remove(fieldName);
+            Boolean ownMapping = convertToString(mapping.get('Portal_API_Name__c')) == portalName;
+            Boolean unusedByMode = SiteUtilities.isFieldShownInMode(fieldName, passwordless, smsMode) == false;
+            Boolean unusedByModel = SiteUtilities.isFieldShownInModel(fieldName, registrationModel, fieldKeys) == false;
+            if (!ownMapping || !(unusedByMode || unusedByModel) || !SiteUtilities.convertToBoolean(mapping.get('Active__c'))) {
+                continue;
             }
-            else if (PASSWORDLESS_FIELD_NAMES.contains(fieldName)) {
-                nextActive = passwordless;
-                managed = true;
-                expectedPasswordless.remove(fieldName);
+            Set<String> sitesStillUsing = fieldName == null ? null : sitesUsingAllMappings.get(fieldName.toLowerCase());
+            if (!unusedByMode && sitesStillUsing != null && !sitesStillUsing.isEmpty()) {
+                List<String> siteNames = new List<String>(sitesStillUsing);
+                siteNames.sort();
+                warnings.add(resolvedType + ': ' + fieldName + ' was left active because ' + String.join(siteNames, ', ') +
+                    ' still uses the All sites mapping with a different Object Create Type. Sites that do not need it hide it.');
+                continue;
             }
-            else if (PASSWORDLESS_SMS_FIELD_NAMES.contains(fieldName)) {
-                nextActive = smsMode;
-                managed = true;
-                expectedSms.remove(fieldName);
-            }
-            else if (EMAIL_FIELD_NAMES.contains(fieldName)) {
-                nextActive = !smsMode;
-                managed = true;
-                expectedEmail.remove(fieldName);
-            }
-
-            if (managed && nextActive != currentActive) {
-                Map<String, Object> mappingUpdate = new Map<String, Object>{ 'active' => nextActive };
-                toDeploy.add(buildCustomMetadata(
-                    mappingTypeName(resolvedType),
-                    convertToString(mapping.get('DeveloperName')),
-                    convertToString(mapping.get('MasterLabel')),
-                    mappingUpdate,
-                    MAPPING_FIELD_MAP,
-                    BOOLEAN_MAPPING_FIELDS,
-                    NUMBER_MAPPING_FIELDS
-                ));
-            }
+            toDeploy.add(buildActiveUpdate(resolvedType, mapping, false));
         }
 
         String typeLabel = resolvedType + ': ';
@@ -464,6 +702,18 @@ public with sharing class CmdtConfigurationController {
         if (!smsMode) {
             addMissingRecordWarnings(warnings, expectedEmail, typeLabel + 'the Email field');
         }
+    }
+
+    private static Metadata.CustomMetadata buildActiveUpdate(String resolvedType, SObject mapping, Boolean active) {
+        return buildCustomMetadata(
+            mappingTypeName(resolvedType),
+            convertToString(mapping.get('DeveloperName')),
+            convertToString(mapping.get('MasterLabel')),
+            new Map<String, Object>{ 'active' => active },
+            MAPPING_FIELD_MAP,
+            BOOLEAN_MAPPING_FIELDS,
+            NUMBER_MAPPING_FIELDS
+        );
     }
 
     /**
@@ -577,9 +827,13 @@ public with sharing class CmdtConfigurationController {
         return '/event/' + Experience_Cloud_CMDT_Deploy__e.SObjectType.getDescribe().getName();
     }
 
+    //Apex metadata deployments do not check Customize Application, so access must be granted explicitly.
     private static void assertInternalUser() {
         if (UserInfo.getUserType() != 'Standard') {
             throw new CmdtConfigurationException('This configuration utility is only available to internal Salesforce users.');
+        }
+        if (!FeatureManagement.checkPermission(CONFIGURATION_PERMISSION)) {
+            throw new CmdtConfigurationException('You need the Custom Self Registration & Login Configuration - Internal Access permission set to use this configuration utility.');
         }
     }
 
@@ -598,6 +852,18 @@ public with sharing class CmdtConfigurationController {
         return mappingTypeName(componentType) + '__mdt';
     }
 
+    /**
+     * @description Login mappings have no Email Domain Validation fields, so those keys are only written for Self Registration.
+     */
+    private static Map<String, String> mappingFieldMap(String componentType) {
+        Map<String, String> fieldMap = new Map<String, String>(MAPPING_FIELD_MAP);
+        if (componentType != SELF_REG_COMPONENT_NAME) {
+            fieldMap.remove('validateEmailDomain');
+            fieldMap.remove('emailDomainValidationMessage');
+        }
+        return fieldMap;
+    }
+
     private static Map<String, Object> parseJsonObject(String jsonValue, String label) {
         if (String.isBlank(jsonValue)) {
             throw new CmdtConfigurationException(label + ' are required.');
@@ -610,28 +876,41 @@ public with sharing class CmdtConfigurationController {
         return (Map<String, Object>) parsed;
     }
 
-    private static Map<String, Object> getSettingsMap(String componentType) {
-        List<Custom_Experience_Cloud_Setting__mdt> settings = [
-            SELECT DeveloperName, MasterLabel, Type__c, Enable__c, Button_Label__c, Button_Waiting_Message__c,
+    private static Map<String, Object> getSettingsMap(String componentType, String portalName) {
+        List<Custom_Experience_Cloud_Setting__mdt> candidates = [
+            SELECT DeveloperName, MasterLabel, Type__c, Portal_Name__c, Enable__c, Button_Label__c, Button_Waiting_Message__c,
                    Button_Awaiting_Code_Message__c, Portal_Redirect__c, Enable_Passwordless_Login__c, Passwordless_Method__c,
                    Passwordless_Profile_Id__c, Failed_Code_Verification_Message__c, Portal_Error_Send_Verification_Code__c,
                    Block_User_Error_Message__c, Incorrect_User_Credentials_Error__c, User_Locked_Out_Error_Message__c,
-                   Custom_Query__c, Access_Level_Mode__c, Send_Email_Confirmation__c, Password_Match_Error__c,
+                   Custom_Query__c, Access_Level_Mode__c, Send_Email_Confirmation__c, Email_Domain_Validator_Class__c, Blocked_Email_Domains__c, Password_Match_Error__c,
                    Username_Taken_Message__c, No_Record_Found_Error__c, Multiple_Records_Found_Error__c, Error_On_Create__c,
                    Portal_Login_Error__c, Portal_Registration_Error__c, Portal_Registration_User_Exists__c,
                    Create_Not_Found__c, Object_Create_Type__c, Person_Account_Record_Type__c, Account_Id__c
             FROM Custom_Experience_Cloud_Setting__mdt
             WHERE Type__c = :componentType
             WITH USER_MODE
-            LIMIT 1
         ];
 
+        Custom_Experience_Cloud_Setting__mdt setting = SiteUtilities.selectSettingForPortal(candidates, componentType, portalName);
+        Boolean isSiteRecord = setting != null && !SiteUtilities.isAllPortalsSetting(setting);
+        Boolean recordExists = portalName == SiteUtilities.ALL_PORTALS ? setting != null : isSiteRecord;
+
         Map<String, Object> result = new Map<String, Object>();
-        if (settings.isEmpty()) {
-            result.put('exists', false);
-            result.put('developerName', componentType == LOGIN_COMPONENT_NAME ? DEFAULT_LOGIN_SETTINGS_DEV_NAME : DEFAULT_SELF_REG_SETTINGS_DEV_NAME);
-            result.put('masterLabel', componentType == LOGIN_COMPONENT_NAME ? 'Login Settings' : 'Self Registration Settings');
-            result.put('type', componentType);
+        result.put('exists', recordExists);
+        result.put('inheritsFromAll', !recordExists && setting != null);
+        result.put('type', componentType);
+        result.put('portalName', portalName);
+
+        if (recordExists) {
+            result.put('developerName', setting.DeveloperName);
+            result.put('masterLabel', setting.MasterLabel);
+        }
+        else {
+            result.put('developerName', newSettingsDeveloperName(componentType, portalName));
+            result.put('masterLabel', settingsLabel(componentType, portalName));
+        }
+
+        if (setting == null) {
             result.put('loggingEnabled', false);
             result.put('enablePasswordlessLogin', false);
             result.put('passwordlessMethod', 'Email');
@@ -641,11 +920,6 @@ public with sharing class CmdtConfigurationController {
             return result;
         }
 
-        Custom_Experience_Cloud_Setting__mdt setting = settings[0];
-        result.put('exists', true);
-        result.put('developerName', setting.DeveloperName);
-        result.put('masterLabel', setting.MasterLabel);
-        result.put('type', setting.Type__c);
         result.put('loggingEnabled', setting.Enable__c);
         result.put('buttonLabel', setting.Button_Label__c);
         result.put('buttonWaitingMessage', setting.Button_Waiting_Message__c);
@@ -662,6 +936,8 @@ public with sharing class CmdtConfigurationController {
         result.put('customQuery', setting.Custom_Query__c);
         result.put('accessLevelMode', setting.Access_Level_Mode__c);
         result.put('sendEmailConfirmation', setting.Send_Email_Confirmation__c);
+        result.put('emailDomainValidatorClass', setting.Email_Domain_Validator_Class__c);
+        result.put('blockedEmailDomains', setting.Blocked_Email_Domains__c);
         result.put('passwordMatchError', setting.Password_Match_Error__c);
         result.put('usernameTakenMessage', setting.Username_Taken_Message__c);
         result.put('noRecordFoundError', setting.No_Record_Found_Error__c);
@@ -679,7 +955,9 @@ public with sharing class CmdtConfigurationController {
 
     private static List<Map<String, Object>> getMappingMaps(String componentType) {
         String objectName = mappingObjectApiName(componentType);
+        Boolean isRegistration = componentType == SELF_REG_COMPONENT_NAME;
         String query = 'SELECT Id, DeveloperName, MasterLabel, ' + String.join(MAPPING_CUSTOM_FIELDS, ', ') +
+            (isRegistration ? ', Validate_Email_Domain__c, Email_Domain_Validation_Message__c' : '') +
             ' FROM ' + objectName + ' WITH USER_MODE ORDER BY Display_Order__c ASC NULLS LAST, MasterLabel ASC';
         List<SObject> records = Database.query(query);
         List<Map<String, Object>> mappings = new List<Map<String, Object>>();
@@ -720,6 +998,10 @@ public with sharing class CmdtConfigurationController {
             mapping.put('fieldRequired', record.get('Field_Required__c'));
             mapping.put('fieldRequiredMessage', record.get('Field_Required_Message__c'));
             mapping.put('fieldHelpText', record.get('Field_Help_Text__c'));
+            if (isRegistration) {
+                mapping.put('validateEmailDomain', record.get('Validate_Email_Domain__c'));
+                mapping.put('emailDomainValidationMessage', record.get('Email_Domain_Validation_Message__c'));
+            }
             String fieldName = convertToString(record.get('Field_Name__c'));
             mapping.put('modeCategory', describeModeCategory(fieldName));
             mapping.put('personAccountField', isPersonAccountField(fieldName));
@@ -752,7 +1034,7 @@ public with sharing class CmdtConfigurationController {
      */
     @TestVisible
     static Boolean isPersonAccountField(String fieldName) {
-        return String.isNotBlank(fieldName) && PERSON_ACCOUNT_FIELD_PATTERN.matcher(fieldName).matches();
+        return SiteUtilities.isPersonAccountField(fieldName);
     }
 
     private static String deriveAuthenticationMode(Map<String, Object> settings) {
@@ -866,12 +1148,98 @@ public with sharing class CmdtConfigurationController {
         }
     }
 
-    private static String resolveSettingsDeveloperName(String componentType, Map<String, Object> settings) {
-        String developerName = convertToString(settings.get('developerName'));
-        if (String.isNotBlank(developerName)) {
-            return developerName;
+    /**
+     * @description A mapping keeps the Portal API Name it was created with, so saving for one site can never overwrite a
+     * mapping every site uses. A new mapping must target ALL or an active site, and a site can only have one mapping per field.
+     */
+    @TestVisible
+    static void assertMappingPortal(String resolvedType, Map<String, Object> mapping) {
+        String developerName = convertToString(mapping.get('developerName'));
+        String portalApiName = convertToString(mapping.get('portalApiName')).trim();
+        String fieldName = convertToString(mapping.get('fieldName'));
+        String objectName = mappingObjectApiName(resolvedType);
+
+        List<SObject> existing = Database.query('SELECT Portal_API_Name__c FROM ' + objectName + ' WHERE DeveloperName = :developerName WITH USER_MODE LIMIT 1');
+        if (!existing.isEmpty()) {
+            String existingPortal = convertToString(existing[0].get('Portal_API_Name__c'));
+            if (existingPortal != portalApiName) {
+                throw new CmdtConfigurationException('The mapping ' + developerName + ' belongs to Portal API Name ' + existingPortal + ' and cannot be moved. Override it for the site instead.');
+            }
+            return;
         }
-        return componentType == LOGIN_COMPONENT_NAME ? DEFAULT_LOGIN_SETTINGS_DEV_NAME : DEFAULT_SELF_REG_SETTINGS_DEV_NAME;
+
+        String resolvedPortal = resolvePortalName(portalApiName);
+        List<SObject> sameField = Database.query('SELECT DeveloperName FROM ' + objectName + ' WHERE Field_Name__c = :fieldName AND Portal_API_Name__c = :resolvedPortal WITH USER_MODE LIMIT 1');
+        if (!sameField.isEmpty()) {
+            throw new CmdtConfigurationException('Portal API Name ' + resolvedPortal + ' already has a mapping for ' + fieldName + ' (' + convertToString(sameField[0].get('DeveloperName')) + '). Edit that mapping instead.');
+        }
+        mapping.put('portalApiName', resolvedPortal);
+    }
+
+    private static Metadata.CustomMetadata buildSettingsRecord(String componentType, Map<String, Object> settings, String portalName) {
+        //The record name and label always come from the server, whatever the browser sends.
+        Map<String, Object> target = getSettingsMap(componentType, portalName);
+
+        settings.put('type', componentType);
+        settings.put('portalName', portalName);
+        return buildCustomMetadata(
+            SETTINGS_METADATA_TYPE,
+            convertToString(target.get('developerName')),
+            convertToString(target.get('masterLabel')),
+            settings,
+            SETTINGS_FIELD_MAP,
+            BOOLEAN_SETTINGS_FIELDS,
+            new Set<String>()
+        );
+    }
+
+    /**
+     * @description ALL when blank, otherwise the Site API name of an active Experience Cloud site.
+     */
+    @TestVisible
+    static String resolvePortalName(String portalName) {
+        String candidate = String.isBlank(portalName) ? SiteUtilities.ALL_PORTALS : portalName.trim();
+        if (candidate == SiteUtilities.ALL_PORTALS) {
+            return SiteUtilities.ALL_PORTALS;
+        }
+        for (Map<String, String> site : getSiteOptions()) {
+            if (site.get('value') == candidate) {
+                return site.get('value');
+            }
+        }
+        throw new CmdtConfigurationException('Choose All sites or an active Experience Cloud site.');
+    }
+
+    @TestVisible
+    static String newSettingsDeveloperName(String componentType, String portalName) {
+        if (portalName == SiteUtilities.ALL_PORTALS) {
+            return SiteUtilities.getSettingsDeveloperName(componentType);
+        }
+
+        String base = toDeveloperName((componentType == LOGIN_COMPONENT_NAME ? 'Login_' : 'Self_Reg_') + portalName);
+        Set<String> takenNames = new Set<String>();
+        for (Custom_Experience_Cloud_Setting__mdt existing : [SELECT DeveloperName FROM Custom_Experience_Cloud_Setting__mdt WITH USER_MODE]) {
+            takenNames.add(existing.DeveloperName.toLowerCase());
+        }
+
+        String candidate = base;
+        Integer suffix = 2;
+        while (takenNames.contains(candidate.toLowerCase())) {
+            String suffixText = '_' + suffix;
+            candidate = base.left(40 - suffixText.length()) + suffixText;
+            suffix++;
+        }
+        return candidate;
+    }
+
+    @TestVisible
+    static String settingsLabel(String componentType, String portalName) {
+        String baseLabel = componentType == LOGIN_COMPONENT_NAME ? 'Login Settings' : 'Self Registration Settings';
+        if (portalName == SiteUtilities.ALL_PORTALS) {
+            return baseLabel;
+        }
+        String prefix = componentType == LOGIN_COMPONENT_NAME ? 'Login - ' : 'Self Reg - ';
+        return (prefix + portalName).left(40);
     }
 
     private static List<Map<String, String>> describePicklist(Schema.SObjectField field) {
@@ -916,7 +1284,10 @@ public with sharing class CmdtConfigurationController {
         try {
             for (Network networkRecord : [SELECT Id, Name, UrlPathPrefix FROM Network WITH USER_MODE ORDER BY Name]) {
                 String prefix = networkRecord.UrlPathPrefix == null ? '' : networkRecord.UrlPathPrefix;
-                Site matchedSite = preferredSiteByPrefix.get(prefix);
+                Site matchedSite = preferredSite(
+                    preferredSiteByPrefix.get(prefix),
+                    preferredSiteByPrefix.get(String.isBlank(prefix) ? 's' : prefix + '/s')
+                );
                 String siteName = matchedSite != null ? matchedSite.Name : '';
                 options.add(new Map<String, String>{
                     'label' => networkRecord.Name,
@@ -930,6 +1301,21 @@ public with sharing class CmdtConfigurationController {
         }
 
         return options;
+    }
+
+    /**
+     * @description Aura sites serve the Experience Builder Site record on the prefix plus /s, while LWR sites serve it on the
+     * prefix itself, so both are checked and the Experience Builder record is kept. That is the name Site.getName() returns.
+     */
+    @TestVisible
+    static Site preferredSite(Site prefixSite, Site builderPathSite) {
+        if (prefixSite == null) {
+            return builderPathSite;
+        }
+        if (builderPathSite == null) {
+            return prefixSite;
+        }
+        return siteRank(builderPathSite) < siteRank(prefixSite) ? builderPathSite : prefixSite;
     }
 
     /**
@@ -959,6 +1345,7 @@ public with sharing class CmdtConfigurationController {
 
     /**
      * @description Community-licence profiles assigned as members of the given Experience Cloud network.
+     * For ALL, only profiles that are members of every site are returned, because the ALL settings apply to every site.
      */
     @TestVisible
     static List<Map<String, String>> queryMemberProfilesForSite(String networkId) {
@@ -967,15 +1354,40 @@ public with sharing class CmdtConfigurationController {
             return options;
         }
 
-        Set<Id> profileIds = new Set<Id>();
+        Set<String> networkIds = new Set<String>();
+        if (networkId == SiteUtilities.ALL_PORTALS) {
+            for (Map<String, String> site : getSiteOptions()) {
+                if (String.isNotBlank(site.get('networkId'))) {
+                    networkIds.add(site.get('networkId'));
+                }
+            }
+        }
+        else {
+            networkIds.add(networkId);
+        }
+        if (networkIds.isEmpty()) {
+            return options;
+        }
+
+        Map<Id, Set<Id>> networksByProfile = new Map<Id, Set<Id>>();
         for (NetworkMemberGroup memberGroup : [
-            SELECT ParentId
+            SELECT ParentId, NetworkId
             FROM NetworkMemberGroup
-            WHERE NetworkId = :networkId
+            WHERE NetworkId IN :networkIds
             AND AssignmentStatus = 'Added'
             WITH USER_MODE
         ]) {
-            profileIds.add(memberGroup.ParentId);
+            if (!networksByProfile.containsKey(memberGroup.ParentId)) {
+                networksByProfile.put(memberGroup.ParentId, new Set<Id>());
+            }
+            networksByProfile.get(memberGroup.ParentId).add(memberGroup.NetworkId);
+        }
+
+        Set<Id> profileIds = new Set<Id>();
+        for (Id profileId : networksByProfile.keySet()) {
+            if (networksByProfile.get(profileId).size() == networkIds.size()) {
+                profileIds.add(profileId);
+            }
         }
 
         if (profileIds.isEmpty()) {

@@ -11,6 +11,13 @@
     <lightning-card title="Self Registration &amp; Login Configuration" icon-name="standard:custom_notification">
         <div slot="actions">
             <lightning-button
+                class="slds-var-p-right_x-small"
+                variant="brand"
+                label="Save"
+                onclick={handleSaveSettings}
+                disabled={saveDisabled}>
+            </lightning-button>
+            <lightning-button
                 label="Refresh"
                 icon-name="utility:refresh"
                 onclick={initialise}
@@ -20,7 +27,7 @@
 
         <div class="slds-p-horizontal_medium slds-p-bottom_medium slds-is-relative">
             <p class="slds-text-body_regular slds-m-bottom_small">
-                Configure Custom Metadata for the Login and Self Registration components. Changes are deployed as metadata and usually appear within a few seconds.
+                Configure Custom Metadata for the Login and Self Registration components. Save deploys the Login and Self Registration settings together. Changes are deployed as metadata and usually appear within a few seconds.
             </p>
 
             <template if:true={errorMessage}>
@@ -31,116 +38,202 @@
                 </div>
             </template>
 
+            <template if:true={hasUnsavedChanges}>
+                <div class="slds-notify slds-notify_alert slds-alert_warning slds-m-bottom_small" role="alert">
+                    <lightning-icon icon-name="utility:warning" alternative-text="Warning" size="x-small"></lightning-icon>
+                    <h2 class="slds-m-left_x-small">You have unsaved changes. Click save before leaving this app to retain any changes. Clicking Refresh discards them.</h2>
+                </div>
+            </template>
+
             <template if:true={isBusy}>
                 <lightning-spinner alternative-text="Loading configuration" size="medium"></lightning-spinner>
             </template>
 
-            <section class="slds-m-top_small">
-                <lightning-card title="Authentication mode">
-                    <div class="slds-p-horizontal_medium slds-p-bottom_medium">
-                        <p class="slds-text-body_small slds-m-bottom_small">
-                            One setting for both Login and Self Registration. Passwordless user creation uses a site member profile; Login then uses the same passwordless method.
-                        </p>
-                        <div class="slds-var-m-bottom_small" role="group">
-                            <lightning-button
-                                class="slds-var-p-right_small"
-                                label="Password"
-                                data-mode="password"
-                                variant={passwordButtonVariant}
-                                onclick={handleModeSelect}>
-                            </lightning-button>
-                            <lightning-button
-                                class="slds-var-p-right_small"
-                                label="Passwordless (Email)"
-                                data-mode="passwordless-email"
-                                variant={passwordlessEmailButtonVariant}
-                                onclick={handleModeSelect}>
-                            </lightning-button>
-                            <template if:true={showSmsModeButton}>
-                                <lightning-button
-                                    label="Passwordless (SMS)"
-                                    data-mode="passwordless-sms"
-                                    variant={passwordlessSmsButtonVariant}
-                                    onclick={handleModeSelect}>
-                                </lightning-button>
-                            </template>
+            <lightning-accordion allow-multiple active-section-name={activeSections} onsectiontoggle={handleSectionToggle}>
+                <lightning-accordion-section name="site" label="Site">
+                    <p class="slds-text-body_small slds-m-bottom_small">
+                        Choose the site to configure first. All sites (default) holds the settings every site uses until it has settings of its own. Select a custom site from the list to configure settings for that site.
+                    </p>
+                    <template if:true={portalUsesDefaults}>
+                        <div class="slds-notify slds-notify_alert slds-alert_info slds-m-bottom_small" role="status">
+                            <lightning-icon icon-name="utility:info" variant="inverse" size="x-small" class="slds-m-right_x-small"></lightning-icon>
+                            <h2>This site has no settings of its own yet, so it uses the All sites settings shown below. Save creates settings for this site.</h2>
                         </div>
-                        <p class="slds-text-body_small slds-m-bottom_small">{modeSummary}</p>
-                        <template if:true={modesOutOfSync}>
-                            <div class="slds-notify slds-notify_alert slds-alert_warning slds-m-bottom_small" role="alert">
-                                Login and Self Registration are currently on different modes. Apply will set both to {selectedModeLabel}.
-                            </div>
-                        </template>
-                        <template if:true={showSmsLicenceWarning}>
-                            <div class="slds-notify slds-notify_alert slds-alert_warning slds-m-bottom_small" role="alert">
-                                Passwordless (SMS) is unavailable because this org does not have the Identity Verification Credits licence.
-                            </div>
-                        </template>
-                        <lightning-button
-                            variant="brand"
-                            label="Apply authentication mode"
-                            onclick={openModeModal}
-                            disabled={isBusy}>
-                        </lightning-button>
-                    </div>
-                </lightning-card>
-            </section>
+                    </template>
+                    <lightning-layout multiple-rows>
+                        <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
+                            <lightning-combobox
+                                data-id="portalName"
+                                label="Portal Name"
+                                value={selectedPortal}
+                                options={portalOptions}
+                                required
+                                disabled={isBusy}
+                                field-level-help="Saved as Portal Name on the Login and Self Registration settings records. Uses the Site API name, the same value as Portal API Name on field mappings."
+                                onchange={handlePortalChange}>
+                            </lightning-combobox>
+                        </lightning-layout-item>
+                    </lightning-layout>
+                </lightning-accordion-section>
 
-            <div class="slds-tabs_default slds-m-top_medium">
-                <ul class="slds-tabs_default__nav" role="tablist">
-                    <li class={loginTabClass} title="Login" role="presentation">
-                        <button
-                            class="slds-tabs_default__link"
-                            role="tab"
-                            type="button"
-                            data-component="Login"
-                            aria-selected={isLogin}
-                            tabindex={loginTabIndex}
-                            onclick={handleTabClick}>
-                            Login
-                        </button>
-                    </li>
-                    <li class={selfRegTabClass} title="Self Registration" role="presentation">
-                        <button
-                            class="slds-tabs_default__link"
-                            role="tab"
-                            type="button"
-                            data-component="Self Registration"
-                            aria-selected={isSelfRegistration}
-                            tabindex={selfRegTabIndex}
-                            onclick={handleTabClick}>
-                            Self Registration
-                        </button>
-                    </li>
-                </ul>
-            </div>
+                <lightning-accordion-section name="authentication" label="Authentication mode">
+                    <p class="slds-text-body_small slds-m-bottom_small">
+                        {authenticationModeDescription}
+                    </p>
+                    <template if:true={showPasswordlessUnavailableHint}>
+                        <div class="slds-notify slds-notify_alert slds-alert_info slds-m-bottom_small" role="status">
+                            <lightning-icon icon-name="utility:info" variant="inverse" size="x-small" class="slds-m-right_x-small"></lightning-icon>
+                            <h2>{passwordlessUnavailableMessage}</h2>
+                        </div>
+                    </template>
+                    <fieldset class="slds-form-element slds-m-bottom_small">
+                        <legend class="slds-form-element__legend slds-form-element__label">Mode</legend>
+                        <div class="slds-form-element__control">
+                            <lightning-button-group>
+                                <template for:each={modeOptions} for:item="option">
+                                    <lightning-button
+                                        key={option.value}
+                                        data-value={option.value}
+                                        label={option.label}
+                                        variant={option.variant}
+                                        disabled={option.disabled}
+                                        title={option.title}
+                                        onclick={handleModeSelect}>
+                                    </lightning-button>
+                                </template>
+                            </lightning-button-group>
+                        </div>
+                    </fieldset>
+                    <p class="slds-text-body_small slds-m-bottom_small">{modeSummary}</p>
 
-            <section class="slds-m-top_medium">
-                <lightning-card title="Component settings">
-                    <div slot="actions">
-                        <lightning-button variant="brand" label="Save settings" onclick={handleSaveSettings} disabled={isBusy}></lightning-button>
+                    <template if:true={showSmsLicenceWarning}>
+                        <p class="slds-text-body_small slds-text-color_weak slds-m-bottom_small">
+                            Passwordless (SMS) requires the Identity Verification Credits licence.
+                        </p>
+                    </template>
+
+                    <template if:true={modesOutOfSync}>
+                        <div class="slds-notify slds-notify_alert slds-alert_warning slds-m-bottom_small" role="alert">
+                            Login and Self Registration are currently on different modes. Save will set both to {selectedModeLabel}.
+                        </div>
+                    </template>
+
+                    <template if:true={isPasswordlessMode}>
+                        <template if:true={isLoadingProfiles}>
+                            <p class="slds-text-body_small slds-m-bottom_small">Loading member profiles…</p>
+                        </template>
+                        <template if:true={showNoProfilesError}>
+                            <p class="slds-text-color_error slds-m-bottom_small">No Customer or Partner Community member profiles were found for the selected site.</p>
+                        </template>
+                    </template>
+
+                    <template if:true={showPasswordlessSections}>
+                        <lightning-accordion
+                            allow-multiple
+                            active-section-name={passwordlessSections}
+                            onsectiontoggle={handlePasswordlessSectionToggle}>
+                            <lightning-accordion-section name="passwordlessProfile" label="Passwordless profile">
+                                <lightning-layout multiple-rows>
+                                    <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
+                                        <lightning-combobox
+                                            label="Passwordless Profile"
+                                            value={draftProfileId}
+                                            options={modeProfileOptions}
+                                            placeholder="Select a member profile"
+                                            required
+                                            disabled={profileComboboxDisabled}
+                                            field-level-help={profileHelpText}
+                                            onchange={handleModeProfileChange}>
+                                        </lightning-combobox>
+                                    </lightning-layout-item>
+                                </lightning-layout>
+                            </lightning-accordion-section>
+
+                            <lightning-accordion-section name="verificationMessages" label="Verification messages">
+                                <lightning-layout multiple-rows>
+                                    <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
+                                        <lightning-input
+                                            label="Failed Code Verification Message"
+                                            value={draftFailedCodeMessage}
+                                            data-mode-field="failedCodeVerificationMessage"
+                                            onchange={handleModeMessageChange}
+                                            field-level-help="Shown if the verification code entered by the user cannot be verified. Saved to both Login and Self Registration.">
+                                        </lightning-input>
+                                    </lightning-layout-item>
+                                    <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
+                                        <lightning-input
+                                            label="Error Sending Verification Code"
+                                            value={draftSendCodeError}
+                                            data-mode-field="portalErrorSendVerificationCode"
+                                            onchange={handleModeMessageChange}
+                                            field-level-help="Shown if a verification code cannot be sent to the user. Saved to both Login and Self Registration.">
+                                        </lightning-input>
+                                    </lightning-layout-item>
+                                </lightning-layout>
+                            </lightning-accordion-section>
+                        </lightning-accordion>
+                    </template>
+                </lightning-accordion-section>
+
+                <lightning-accordion-section name="settings" label="Component settings">
+                    <div class="slds-tabs_default">
+                        <ul class="slds-tabs_default__nav" role="tablist">
+                            <li class={loginTabClass} title="Login" role="presentation">
+                                <button
+                                    class="slds-tabs_default__link"
+                                    role="tab"
+                                    type="button"
+                                    data-component="Login"
+                                    aria-selected={isLogin}
+                                    tabindex={loginTabIndex}
+                                    onclick={handleTabClick}>
+                                    Login
+                                </button>
+                            </li>
+                            <li class={selfRegTabClass} title="Self Registration" role="presentation">
+                                <button
+                                    class="slds-tabs_default__link"
+                                    role="tab"
+                                    type="button"
+                                    data-component="Self Registration"
+                                    aria-selected={isSelfRegistration}
+                                    tabindex={selfRegTabIndex}
+                                    onclick={handleTabClick}>
+                                    Self Registration
+                                </button>
+                            </li>
+                        </ul>
                     </div>
-                    <div class="settings-form slds-p-horizontal_medium slds-p-bottom_medium">
+
+                    <div class="settings-form slds-m-top_small">
                         <lightning-accordion allow-multiple active-section-name={activeSettingsSection} onsectiontoggle={handleSettingsSectionToggle}>
                             <lightning-accordion-section name="buttons" label="Buttons and redirect">
                                 <lightning-layout multiple-rows>
                                     <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                        <lightning-input label="Button Label" value={settings.buttonLabel} data-field="buttonLabel" onchange={handleSettingsChange}></lightning-input>
+                                        <lightning-input label="Button Label" value={settings.buttonLabel} data-field="buttonLabel" required onchange={handleSettingsChange} field-level-help="Text shown on the submit button. Defaults to Login on the Login component and Sign Up on the Self Registration component."></lightning-input>
                                     </lightning-layout-item>
                                     <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                        <lightning-input label="Portal Redirect" value={settings.portalRedirect} data-field="portalRedirect" onchange={handleSettingsChange} field-level-help="Relative URL after a successful login or registration. The default value will redirect to the configured home page. You can also specify a startURL as a parameter when you navigate to the login/registration page to override this."></lightning-input>
+                                        <lightning-input label="Portal Redirect" value={settings.portalRedirect} data-field="portalRedirect" required onchange={handleSettingsChange} field-level-help="Relative URL after a successful login or registration. The default value will redirect to the configured home page. You can also specify a startURL as a parameter when you navigate to the login/registration page to override this."></lightning-input>
                                     </lightning-layout-item>
                                     <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                        <lightning-input label="Button Waiting Message" value={settings.buttonWaitingMessage} data-field="buttonWaitingMessage" onchange={handleSettingsChange}></lightning-input>
+                                        <lightning-input label="Button Waiting Message" value={settings.buttonWaitingMessage} data-field="buttonWaitingMessage" required onchange={handleSettingsChange} field-level-help="Text shown on the submit button after it has been clicked while the request is being processed."></lightning-input>
                                     </lightning-layout-item>
                                     <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                        <lightning-input label="Button Awaiting Code Message" value={settings.buttonAwaitingCodeMessage} data-field="buttonAwaitingCodeMessage" onchange={handleSettingsChange}></lightning-input>
+                                        <lightning-input label="Button Awaiting Code Message" value={settings.buttonAwaitingCodeMessage} data-field="buttonAwaitingCodeMessage" required onchange={handleSettingsChange} field-level-help="Text shown on the submit button when the component is awaiting a verification code from the user in Passwordless mode."></lightning-input>
                                     </lightning-layout-item>
                                 </lightning-layout>
                             </lightning-accordion-section>
 
                             <lightning-accordion-section name="logging" label="Logging">
-                                <lightning-input type="toggle" label="Enable Logging" checked={settings.loggingEnabled} data-field="loggingEnabled" onchange={handleSettingsChange} field-level-help="Writes login and registration activity to the Experience Cloud Log object."></lightning-input>
+                                <div class="slds-form-element">
+                                    <div class="slds-form-element__label slds-m-right_none">
+                                        <span>Enable Logging</span>
+                                        <lightning-helptext content={loggingHelpText} class="slds-m-left_xx-small"></lightning-helptext>
+                                    </div>
+                                    <div class="slds-form-element__control">
+                                        <lightning-input type="toggle" label="Enable Logging" variant="label-hidden" checked={settings.loggingEnabled} data-field="loggingEnabled" onchange={handleSettingsChange}></lightning-input>
+                                    </div>
+                                </div>
                             </lightning-accordion-section>
 
                             <template if:true={isSelfRegistration}>
@@ -166,10 +259,10 @@
                                     <p class="slds-text-body_small slds-m-bottom_small">{registrationModelSummary}</p>
                                     <template if:true={showPersonAccountsDisabledWarning}>
                                         <div class="slds-notify slds-notify_alert slds-alert_warning slds-m-bottom_small" role="alert">
-                                            Person Accounts are not enabled in this org. Business Account / Contact is selected. Save settings to persist this, and choose a Parent Account if Contacts will be created.
+                                            Person Accounts are not enabled in this org. Business Account / Contact is selected. Save to persist this, and choose a Parent Account if Contacts will be created.
                                         </div>
                                     </template>
-                                    <lightning-textarea label="Custom Query" value={settings.customQuery} data-field="customQuery" onchange={handleSettingsChange} field-level-help={customQueryHelp}></lightning-textarea>
+                                    <lightning-textarea label="Custom Query" value={settings.customQuery} data-field="customQuery" required onchange={handleSettingsChange} field-level-help={customQueryHelp}></lightning-textarea>
                                     <template if:true={showQueryReviewHint}>
                                         <p class="slds-text-color_weak slds-m-bottom_small">
                                             The Custom Query still looks like it belongs to the other registration model. Update it before saving if you have not already customised it on purpose.
@@ -177,13 +270,35 @@
                                     </template>
                                     <lightning-layout multiple-rows>
                                         <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                            <lightning-combobox label="Access Level Mode" field-level-help="The Custom Query always runs as the unauthenticated Guest User. Control whether the query runs with system mode i.e elevated access to data, or user mode i.e restricted access to data based on your org's sharing settings (Recommended/Default)." value={settings.accessLevelMode} options={accessLevelModeOptions} data-field="accessLevelMode" onchange={handleSettingsCombobox}></lightning-combobox>
+                                            <lightning-combobox label="Access Level Mode" field-level-help="The Custom Query always runs as the unauthenticated Guest User. Control whether the query runs with system mode i.e elevated access to data, or user mode i.e restricted access to data based on your org's sharing settings (Recommended/Default)." value={settings.accessLevelMode} options={accessLevelModeOptions} data-field="accessLevelMode" required onchange={handleSettingsCombobox}></lightning-combobox>
                                         </lightning-layout-item>
                                         <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                            <lightning-input type="toggle" label="Send Email Confirmation" checked={settings.sendEmailConfirmation} data-field="sendEmailConfirmation" onchange={handleSettingsChange}></lightning-input>
+                                            <div class="slds-form-element">
+                                                <div class="slds-form-element__label slds-m-right_none">
+                                                    <span>Send Email Confirmation</span>
+                                                    <lightning-helptext content="Sends a confirmation email to the newly registered user after their Experience Cloud account is created." class="slds-m-left_xx-small"></lightning-helptext>
+                                                </div>
+                                                <div class="slds-form-element__control">
+                                                    <lightning-input type="toggle" label="Send Email Confirmation" variant="label-hidden" checked={settings.sendEmailConfirmation} data-field="sendEmailConfirmation" onchange={handleSettingsChange}></lightning-input>
+                                                </div>
+                                            </div>
+                                        </lightning-layout-item>
+                                        <lightning-layout-item size="12" padding="around-small">
+                                            <lightning-input label="Email Domain Validator Class" value={settings.emailDomainValidatorClass} data-field="emailDomainValidatorClass" onchange={handleSettingsChange} field-level-help="Optional Apex class that implements the EmailDomainValidator interface. Registration calls it with the submitted email. If it returns false, the Email Domain Validation Message on each mapping with Validate Email Domain ticked is shown. Leave blank to skip the check. Use the class called &quot;BlockedEmailDomainValidator&quot; provided by this package, or provide your own custom class. When populated, provide blocked domains using the Blocked Email Domains setting."></lightning-input>
+                                        </lightning-layout-item>
+                                        <lightning-layout-item size="12" padding="around-small">
+                                            <lightning-textarea label="Blocked Email Domains" value={settings.blockedEmailDomains} data-field="blockedEmailDomains" required={isBlockedEmailDomainsRequired} onchange={handleSettingsChange} field-level-help="Enter one email domain per line, or separated by commas. Example: gmail.com, hotmail.com, yahoo.com. A subdomain of a listed domain is also rejected. Required when an Email Domain Validator Class is set."></lightning-textarea>
                                         </lightning-layout-item>
                                         <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                            <lightning-input type="toggle" label="Create Record If Not Found" checked={settings.createNotFound} data-field="createNotFound" onchange={handleSettingsChange}></lightning-input>
+                                            <div class="slds-form-element">
+                                                <div class="slds-form-element__label slds-m-right_none">
+                                                    <span>Create Record If Not Found</span>
+                                                    <lightning-helptext content="Creates a new Contact or Person Account if the Custom Query returns no matching record. When disabled, registration fails with the No Record Found Error." class="slds-m-left_xx-small"></lightning-helptext>
+                                                </div>
+                                                <div class="slds-form-element__control">
+                                                    <lightning-input type="toggle" label="Create Record If Not Found" variant="label-hidden" checked={settings.createNotFound} data-field="createNotFound" onchange={handleSettingsChange}></lightning-input>
+                                                </div>
+                                            </div>
                                         </lightning-layout-item>
                                         <template if:true={showContactAccountLookup}>
                                             <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
@@ -230,86 +345,78 @@
                                 <lightning-layout multiple-rows>
                                     <template if:false={isSelfRegistration}>
                                         <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                            <lightning-input label="Incorrect User Credentials Error" value={settings.incorrectUserCredentialsErrorMessage} data-field="incorrectUserCredentialsErrorMessage" onchange={handleSettingsChange} field-level-help="Shown if the username or password is not recognised."></lightning-input>
+                                            <lightning-input label="Incorrect User Credentials Error" value={settings.incorrectUserCredentialsErrorMessage} data-field="incorrectUserCredentialsErrorMessage" required onchange={handleSettingsChange} field-level-help="Shown if the username or password is not recognised."></lightning-input>
                                         </lightning-layout-item>
                                         <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                            <lightning-input label="User Locked Out Error" value={settings.userLockedOutErrorMessage} data-field="userLockedOutErrorMessage" onchange={handleSettingsChange} field-level-help="Shown if the user is temporarily locked out after too many failed login attempts."></lightning-input>
+                                            <lightning-input label="User Locked Out Error" value={settings.userLockedOutErrorMessage} data-field="userLockedOutErrorMessage" required onchange={handleSettingsChange} field-level-help="Shown if the user is temporarily locked out after too many failed login attempts."></lightning-input>
                                         </lightning-layout-item>
                                         <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                            <lightning-input label="Block User Error" value={settings.blockUserErrorMessage} data-field="blockUserErrorMessage" onchange={handleSettingsChange} field-level-help="Shown if the user account has been frozen by an administrator."></lightning-input>
-                                        </lightning-layout-item>
-                                        <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                            <lightning-input label="Portal Login Error" value={settings.portalLoginError} data-field="portalLoginError" onchange={handleSettingsChange} field-level-help="Shown if the newly registered user cannot be logged in after registration."></lightning-input>
+                                            <lightning-input label="Block User Error" value={settings.blockUserErrorMessage} data-field="blockUserErrorMessage" required onchange={handleSettingsChange} field-level-help="Shown if the user account has been frozen by an administrator."></lightning-input>
                                         </lightning-layout-item>
                                     </template>
                                     <template if:true={isSelfRegistration}>
                                         <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                            <lightning-input label="Password Match Error" value={settings.passwordMatchError} data-field="passwordMatchError" onchange={handleSettingsChange} field-level-help="Shown if the Password and Confirm Password values do not match."></lightning-input>
+                                            <lightning-input label="Password Match Error" value={settings.passwordMatchError} data-field="passwordMatchError" required onchange={handleSettingsChange} field-level-help="Shown if the Password and Confirm Password values do not match."></lightning-input>
                                         </lightning-layout-item>
                                         <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                            <lightning-input label="Username Taken Message" value={settings.usernameTakenMessage} data-field="usernameTakenMessage" onchange={handleSettingsChange} field-level-help="Shown if the chosen username is already taken on this site."></lightning-input>
+                                            <lightning-input label="Username Taken Message" value={settings.usernameTakenMessage} data-field="usernameTakenMessage" required onchange={handleSettingsChange} field-level-help="Shown if the chosen username is already taken on this site."></lightning-input>
                                         </lightning-layout-item>
                                         <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                            <lightning-input label="No Record Found Error" value={settings.noRecordFoundError} data-field="noRecordFoundError" onchange={handleSettingsChange} field-level-help="Shown if the Custom Query returns no results and Create Record If Not Found is turned off."></lightning-input>
+                                            <lightning-input label="No Record Found Error" value={settings.noRecordFoundError} data-field="noRecordFoundError" required onchange={handleSettingsChange} field-level-help="Shown if the Custom Query returns no results and Create Record If Not Found is turned off."></lightning-input>
                                         </lightning-layout-item>
                                         <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                            <lightning-input label="Multiple Records Found Error" value={settings.multipleRecordsFoundError} data-field="multipleRecordsFoundError" onchange={handleSettingsChange} field-level-help="Shown if the Custom Query returns more than one matching record."></lightning-input>
+                                            <lightning-input label="Multiple Records Found Error" value={settings.multipleRecordsFoundError} data-field="multipleRecordsFoundError" required onchange={handleSettingsChange} field-level-help="Shown if the Custom Query returns more than one matching record."></lightning-input>
                                         </lightning-layout-item>
                                         <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                            <lightning-input label="Error On Create" value={settings.errorOnCreate} data-field="errorOnCreate" onchange={handleSettingsChange} field-level-help="Shown if a Contact or Person Account cannot be created during registration."></lightning-input>
+                                            <lightning-input label="Error On Create" value={settings.errorOnCreate} data-field="errorOnCreate" required onchange={handleSettingsChange} field-level-help="Shown if a Contact or Person Account cannot be created during registration."></lightning-input>
                                         </lightning-layout-item>
                                         <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                            <lightning-input label="Portal Registration Error" value={settings.portalRegistrationError} data-field="portalRegistrationError" onchange={handleSettingsChange} field-level-help="Shown if the Experience Cloud user cannot be created."></lightning-input>
+                                            <lightning-input label="Portal Login Error" value={settings.portalLoginError} data-field="portalLoginError" required onchange={handleSettingsChange} field-level-help="Shown if the newly registered user cannot be logged in after registration."></lightning-input>
                                         </lightning-layout-item>
-                                        <lightning-layout-item size="12" padding="around-small">
-                                            <lightning-input label="User Already Registered Message" value={settings.portalRegistrationUserExists} data-field="portalRegistrationUserExists" onchange={handleSettingsChange} field-level-help="Shown if the matched Contact or Person Account is already a portal user."></lightning-input>
+                                        <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
+                                            <lightning-input label="Portal Registration Error" value={settings.portalRegistrationError} data-field="portalRegistrationError" required onchange={handleSettingsChange} field-level-help="Shown if the Experience Cloud user cannot be created."></lightning-input>
+                                        </lightning-layout-item>
+                                        <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
+                                            <lightning-input label="User Already Registered Message" value={settings.portalRegistrationUserExists} data-field="portalRegistrationUserExists" required onchange={handleSettingsChange} field-level-help="Shown if the matched Contact or Person Account is already a portal user."></lightning-input>
                                         </lightning-layout-item>
                                     </template>
                                 </lightning-layout>
                             </lightning-accordion-section>
+
+                            <lightning-accordion-section name="mappings" label="Field mappings">
+                                <div class="slds-grid slds-grid_align-spread slds-grid_vertical-align-start slds-m-bottom_small">
+                                    <div class="slds-p-right_medium">
+                                        <p class="slds-text-body_small slds-m-bottom_xx-small">
+                                            Showing {componentHeading} fields used by the selected authentication mode ({activeModeLabel}). Mappings that are not authentication mode specific are always visible.
+                                        </p>
+                                        <p class="slds-text-body_small">
+                                            Use the row action in the table to <strong>Edit</strong> a mapping, <strong>Override for this site</strong> to create a site-specific copy of a default mapping without affecting other sites. A site mapping replaces the All sites mapping with the same Field API Name and uses only its own values. Rows that show <strong>System mapping</strong> are built-in to drive certain core functionality and cannot be edited. Mappings are deployed when saved in the modal. Field mappings are also activated/deactivated automatically when changing the object type in a site setting.
+                                        </p>
+                                    </div>
+                                    <div class="slds-no-flex">
+                                        <lightning-button variant="neutral" label="New mapping" icon-name="utility:add" onclick={handleNewMapping} disabled={isBusy}></lightning-button>
+                                    </div>
+                                </div>
+                                <template if:true={hasMappings}>
+                                    <lightning-datatable
+                                        key-field="rowKey"
+                                        data={visibleMappings}
+                                        columns={mappingColumns}
+                                        hide-checkbox-column
+                                        onrowaction={handleRowAction}>
+                                    </lightning-datatable>
+                                </template>
+                                <template if:false={hasMappings}>
+                                    <div class="slds-illustration slds-illustration_small slds-text-align_center slds-p-around_medium">
+                                        <p class="slds-text-heading_small">No field mappings for {activeModeLabel}</p>
+                                        <p class="slds-text-body_small">Create a mapping to add a field to the {componentHeading} form, or select a different authentication mode.</p>
+                                    </div>
+                                </template>
+                            </lightning-accordion-section>
                         </lightning-accordion>
                     </div>
-                </lightning-card>
-            </section>
-
-            <section class="slds-m-top_medium">
-                <lightning-card title="Field mappings">
-                    <div slot="actions">
-                        <lightning-button variant="brand" label="New mapping" icon-name="utility:add" onclick={handleNewMapping} disabled={isBusy}></lightning-button>
-                    </div>
-                    <div class="slds-p-horizontal_medium slds-p-bottom_medium">
-                        <p class="slds-text-body_small slds-m-bottom_small">
-                            Showing {componentHeading} fields used by the current {activeModeLabel} mode. Person Account fields are shown only in Person Account mode. Custom fields that are not mode-specific stay visible. Use the row action to edit a mapping.
-                        </p>
-                        <template if:true={hasMappings}>
-                            <template if:true={isSelfRegistration}>
-                                <lightning-datatable
-                                    key-field="rowKey"
-                                    data={visibleMappings}
-                                    columns={mappingColumns}
-                                    hide-checkbox-column
-                                    onrowaction={handleRowAction}>
-                                </lightning-datatable>
-                            </template>
-                            <template if:true={isLogin}>
-                                <lightning-datatable
-                                    key-field="rowKey"
-                                    data={visibleMappings}
-                                    columns={mappingColumns}
-                                    hide-checkbox-column
-                                    onrowaction={handleRowAction}>
-                                </lightning-datatable>
-                            </template>
-                        </template>
-                        <template if:false={hasMappings}>
-                            <div class="slds-illustration slds-illustration_small slds-text-align_center slds-p-around_medium">
-                                <p class="slds-text-heading_small">No field mappings for {activeModeLabel}</p>
-                                <p class="slds-text-body_small">Create a mapping to add a field to the {componentHeading} form, or apply a different authentication mode.</p>
-                            </div>
-                        </template>
-                    </div>
-                </lightning-card>
-            </section>
+                </lightning-accordion-section>
+            </lightning-accordion>
         </div>
     </lightning-card>
 
@@ -321,11 +428,16 @@
                     <h2 class="slds-modal__title slds-hyphenate">{mappingTitle}</h2>
                 </header>
                 <div class="slds-modal__content slds-p-around_medium">
+                    <template if:true={isSiteOverride}>
+                        <div class="slds-notify slds-notify_alert slds-alert_info slds-m-bottom_small" role="status">
+                            <h2>Saving creates a mapping for this site only. It replaces the All sites mapping for this field on this site and uses only the values saved on it, including any left blank; other sites keep using the All sites mapping.</h2>
+                        </div>
+                    </template>
                     <lightning-accordion allow-multiple active-section-name="basics">
-                        <lightning-accordion-section name="basics" label="Field identity">
+                        <lightning-accordion-section name="basics" label="Field configuration">
                             <lightning-layout multiple-rows>
                                 <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-input label="Label" value={draftMapping.masterLabel} data-field="masterLabel" required onchange={handleMappingChange}></lightning-input>
+                                    <lightning-input label="Label" value={draftMapping.masterLabel} data-field="masterLabel" required onchange={handleMappingChange} field-level-help="Admin-facing name for this mapping, shown in the Field mappings table. To change the text users see on the form, use Field Label."></lightning-input>
                                 </lightning-layout-item>
                                 <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
                                     <template if:true={isNewMapping}>
@@ -336,40 +448,56 @@
                                     </template>
                                 </lightning-layout-item>
                                 <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-input type="toggle" label="Active" checked={draftMapping.active} data-field="active" onchange={handleMappingChange}></lightning-input>
+                                    <div class="slds-form-element">
+                                        <div class="slds-form-element__label slds-m-right_none">
+                                            <span>Active</span>
+                                            <lightning-helptext content="Controls whether this field mapping is displayed on the form. Turn off to hide the field without deleting the mapping." class="slds-m-left_xx-small"></lightning-helptext>
+                                        </div>
+                                        <div class="slds-form-element__control">
+                                            <lightning-input type="toggle" label="Active" variant="label-hidden" checked={draftMapping.active} data-field="active" onchange={handleMappingChange}></lightning-input>
+                                        </div>
+                                    </div>
                                 </lightning-layout-item>
                                 <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-combobox label="Portal API Name" value={draftMapping.portalApiName} options={portalApiNameOptions} data-field="portalApiName" required onchange={handleMappingCombobox}></lightning-combobox>
+                                    <lightning-input label="Portal API Name" value={draftMapping.portalApiName} disabled field-level-help="Set by the site chosen at the top of the page. ALL mappings are used by every site unless a site has its own mapping for the same Field API Name."></lightning-input>
                                 </lightning-layout-item>
                                 <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-input type="number" label="Display Order" value={draftMapping.displayOrder} data-field="displayOrder" required onchange={handleMappingChange}></lightning-input>
+                                    <lightning-input type="number" label="Display Order" value={draftMapping.displayOrder} data-field="displayOrder" required onchange={handleMappingChange} field-level-help="Position of this field on the form. Lower numbers appear first."></lightning-input>
                                 </lightning-layout-item>
                                 <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
                                     <lightning-input label="Field API Name" value={draftMapping.fieldName} data-field="fieldName" required onchange={handleMappingChange} field-level-help="API name of the field submitted with the form, for example Email or FirstName."></lightning-input>
                                 </lightning-layout-item>
                                 <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-combobox label="Field Type" value={draftMapping.fieldType} options={fieldTypeOptions} data-field="fieldType" required onchange={handleMappingCombobox}></lightning-combobox>
+                                    <lightning-combobox label="Field Type" value={draftMapping.fieldType} options={fieldTypeOptions} data-field="fieldType" required onchange={handleMappingCombobox} field-level-help="The input type used to render this field on the form, for example text, email, date or picklist. Some settings in the Validation and Field configuration sections only appear for certain types."></lightning-combobox>
                                 </lightning-layout-item>
                                 <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-combobox label="Field Label Variant" value={draftMapping.fieldLabelVariant} options={fieldLabelVariantOptions} data-field="fieldLabelVariant" onchange={handleMappingCombobox}></lightning-combobox>
+                                    <lightning-combobox label="Field Label Variant" value={draftMapping.fieldLabelVariant} options={fieldLabelVariantOptions} data-field="fieldLabelVariant" onchange={handleMappingCombobox} field-level-help="How the field label is displayed. standard shows the label above the input, label-inline shows it beside the input, and label-hidden hides it. When label-hidden is selected, Field Label is not used."></lightning-combobox>
                                 </lightning-layout-item>
                                 <template if:true={showFieldLabel}>
                                     <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                        <lightning-input label="Field Label" value={draftMapping.fieldLabel} data-field="fieldLabel" required onchange={handleMappingChange}></lightning-input>
+                                        <lightning-input label="Field Label" value={draftMapping.fieldLabel} data-field="fieldLabel" required onchange={handleMappingChange} field-level-help="The label text shown to the user above this field on the form. Required unless Field Label Variant is label-hidden."></lightning-input>
                                     </lightning-layout-item>
                                 </template>
                                 <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-input label="Field Placeholder" value={draftMapping.fieldPlaceholder} data-field="fieldPlaceholder" onchange={handleMappingChange}></lightning-input>
+                                    <lightning-input label="Field Placeholder" value={draftMapping.fieldPlaceholder} data-field="fieldPlaceholder" onchange={handleMappingChange} field-level-help="Hint text shown inside the input before the user types a value. It disappears once a value is entered and does not replace the label."></lightning-input>
                                 </lightning-layout-item>
                                 <lightning-layout-item size="12" padding="around-small">
-                                    <lightning-input label="Field Help Text" value={draftMapping.fieldHelpText} data-field="fieldHelpText" onchange={handleMappingChange}></lightning-input>
+                                    <lightning-input label="Field Help Text" value={draftMapping.fieldHelpText} data-field="fieldHelpText" onchange={handleMappingChange} field-level-help="Helper text displayed with the field on the form to guide the user on what to enter."></lightning-input>
                                 </lightning-layout-item>
                                 <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-input type="toggle" label="Allow Auto Complete" checked={draftMapping.fieldAllowAutoComplete} data-field="fieldAllowAutoComplete" onchange={handleMappingChange}></lightning-input>
+                                    <div class="slds-form-element">
+                                        <div class="slds-form-element__label slds-m-right_none">
+                                            <span>Allow Auto Complete</span>
+                                            <lightning-helptext content="Allows the browser to autofill this field using saved user data. Turn off for sensitive inputs where autofill should be disabled." class="slds-m-left_xx-small"></lightning-helptext>
+                                        </div>
+                                        <div class="slds-form-element__control">
+                                            <lightning-input type="toggle" label="Allow Auto Complete" variant="label-hidden" checked={draftMapping.fieldAllowAutoComplete} data-field="fieldAllowAutoComplete" onchange={handleMappingChange}></lightning-input>
+                                        </div>
+                                    </div>
                                 </lightning-layout-item>
                                 <template if:true={showDateStyle}>
                                     <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                        <lightning-combobox label="Date Style" value={draftMapping.fieldDateStyle} options={fieldDateStyleOptions} data-field="fieldDateStyle" onchange={handleMappingCombobox}></lightning-combobox>
+                                        <lightning-combobox label="Date Style" value={draftMapping.fieldDateStyle} options={fieldDateStyleOptions} data-field="fieldDateStyle" onchange={handleMappingCombobox} field-level-help="The display format for date and datetime values: short, medium or long. Only shown for date and datetime fields."></lightning-combobox>
                                     </lightning-layout-item>
                                 </template>
                                 <template if:true={showPicklistOptions}>
@@ -383,43 +511,67 @@
                         <lightning-accordion-section name="validation" label="Validation">
                             <lightning-layout multiple-rows>
                                 <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-input type="toggle" label="Required" checked={draftMapping.fieldRequired} data-field="fieldRequired" onchange={handleMappingChange}></lightning-input>
+                                    <div class="slds-form-element">
+                                        <div class="slds-form-element__label slds-m-right_none">
+                                            <span>Required</span>
+                                            <lightning-helptext content="Requires the user to enter a value in this field before submitting the form. When enabled, Required Message is required." class="slds-m-left_xx-small"></lightning-helptext>
+                                        </div>
+                                        <div class="slds-form-element__control">
+                                            <lightning-input type="toggle" label="Required" variant="label-hidden" checked={draftMapping.fieldRequired} data-field="fieldRequired" onchange={handleMappingChange}></lightning-input>
+                                        </div>
+                                    </div>
                                 </lightning-layout-item>
                                 <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-input label="Required Message" value={draftMapping.fieldRequiredMessage} data-field="fieldRequiredMessage" onchange={handleMappingChange}></lightning-input>
+                                    <lightning-input label="Required Message" value={draftMapping.fieldRequiredMessage} data-field="fieldRequiredMessage" required={isRequiredMessageRequired} onchange={handleMappingChange} field-level-help="Error message shown when Required is enabled and the user leaves this field blank."></lightning-input>
                                 </lightning-layout-item>
                                 <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-input label="Validation REGEX" value={draftMapping.fieldValidationRegex} data-field="fieldValidationRegex" onchange={handleMappingChange}></lightning-input>
+                                    <lightning-input label="Validation REGEX" value={draftMapping.fieldValidationRegex} data-field="fieldValidationRegex" onchange={handleMappingChange} field-level-help="Optional regular expression pattern that the entered value must match. When set, Regex Message is required."></lightning-input>
                                 </lightning-layout-item>
                                 <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-input label="Regex Message" value={draftMapping.fieldMessage} data-field="fieldMessage" onchange={handleMappingChange}></lightning-input>
+                                    <lightning-input label="Regex Message" value={draftMapping.fieldMessage} data-field="fieldMessage" required={isRegexMessageRequired} onchange={handleMappingChange} field-level-help="Shown when the value does not match Validation REGEX."></lightning-input>
                                 </lightning-layout-item>
+                                <template if:true={showValidateEmailDomain}>
+                                    <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
+                                        <div class="slds-form-element">
+                                            <div class="slds-form-element__label slds-m-right_none">
+                                                <span>Validate Email Domain</span>
+                                                <lightning-helptext content="Checks the value of this field with the Email Domain Validator Class. Works for any field, not only Email. If the class rejects it, the Email Domain Validation Message on this mapping is shown." class="slds-m-left_xx-small"></lightning-helptext>
+                                            </div>
+                                            <div class="slds-form-element__control">
+                                                <lightning-input type="toggle" label="Validate Email Domain" variant="label-hidden" checked={draftMapping.validateEmailDomain} data-field="validateEmailDomain" onchange={handleMappingChange}></lightning-input>
+                                            </div>
+                                        </div>
+                                    </lightning-layout-item>
+                                    <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
+                                        <lightning-input label="Email Domain Validation Message" value={draftMapping.emailDomainValidationMessage} data-field="emailDomainValidationMessage" required={isEmailDomainValidationMessageRequired} onchange={handleMappingChange} field-level-help="Shown when Validate Email Domain is ticked and the Email Domain Validator Class returns false."></lightning-input>
+                                    </lightning-layout-item>
+                                </template>
                                 <template if:true={showLengthFields}>
                                     <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                        <lightning-input type="number" label="Min Characters" value={draftMapping.fieldMinLength} data-field="fieldMinLength" onchange={handleMappingChange}></lightning-input>
+                                        <lightning-input type="number" label="Min Characters" value={draftMapping.fieldMinLength} data-field="fieldMinLength" onchange={handleMappingChange} field-level-help="Minimum number of characters allowed for this field. When set, Too Short Message is required."></lightning-input>
                                     </lightning-layout-item>
                                     <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                        <lightning-input label="Too Short Message" value={draftMapping.fieldMessageTooShort} data-field="fieldMessageTooShort" onchange={handleMappingChange}></lightning-input>
+                                        <lightning-input label="Too Short Message" value={draftMapping.fieldMessageTooShort} data-field="fieldMessageTooShort" required={isTooShortMessageRequired} onchange={handleMappingChange} field-level-help="Error message shown when the entered value has fewer characters than Min Characters."></lightning-input>
                                     </lightning-layout-item>
                                     <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                        <lightning-input type="number" label="Max Characters" value={draftMapping.fieldMaxLength} data-field="fieldMaxLength" onchange={handleMappingChange}></lightning-input>
+                                        <lightning-input type="number" label="Max Characters" value={draftMapping.fieldMaxLength} data-field="fieldMaxLength" onchange={handleMappingChange} field-level-help="Maximum number of characters allowed for this field. When set, Too Long Message is required."></lightning-input>
                                     </lightning-layout-item>
                                     <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                        <lightning-input label="Too Long Message" value={draftMapping.fieldMessageTooLong} data-field="fieldMessageTooLong" onchange={handleMappingChange}></lightning-input>
+                                        <lightning-input label="Too Long Message" value={draftMapping.fieldMessageTooLong} data-field="fieldMessageTooLong" required={isTooLongMessageRequired} onchange={handleMappingChange} field-level-help="Error message shown when the entered value exceeds Max Characters."></lightning-input>
                                     </lightning-layout-item>
                                 </template>
                                 <template if:true={showRangeFields}>
                                     <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                        <lightning-input label="Minimum Value" value={draftMapping.minimumValue} data-field="minimumValue" onchange={handleMappingChange}></lightning-input>
+                                        <lightning-input label="Minimum Value" value={draftMapping.minimumValue} data-field="minimumValue" onchange={handleMappingChange} field-level-help="Lowest allowed value for this number, date, datetime, or time field. When set, Under Range Message is required."></lightning-input>
                                     </lightning-layout-item>
                                     <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                        <lightning-input label="Under Range Message" value={draftMapping.fieldUnderMinimumRangeMessage} data-field="fieldUnderMinimumRangeMessage" onchange={handleMappingChange}></lightning-input>
+                                        <lightning-input label="Under Range Message" value={draftMapping.fieldUnderMinimumRangeMessage} data-field="fieldUnderMinimumRangeMessage" required={isUnderRangeMessageRequired} onchange={handleMappingChange} field-level-help="Error message shown when the entered value is less than Minimum Value."></lightning-input>
                                     </lightning-layout-item>
                                     <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                        <lightning-input label="Maximum Value" value={draftMapping.maximumValue} data-field="maximumValue" onchange={handleMappingChange}></lightning-input>
+                                        <lightning-input label="Maximum Value" value={draftMapping.maximumValue} data-field="maximumValue" onchange={handleMappingChange} field-level-help="Highest allowed value for this number, date, datetime, or time field. When set, Over Range Message is required."></lightning-input>
                                     </lightning-layout-item>
                                     <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                        <lightning-input label="Over Range Message" value={draftMapping.fieldOverMaximumRangeMessage} data-field="fieldOverMaximumRangeMessage" onchange={handleMappingChange}></lightning-input>
+                                        <lightning-input label="Over Range Message" value={draftMapping.fieldOverMaximumRangeMessage} data-field="fieldOverMaximumRangeMessage" required={isOverRangeMessageRequired} onchange={handleMappingChange} field-level-help="Error message shown when the entered value is greater than Maximum Value."></lightning-input>
                                     </lightning-layout-item>
                                 </template>
                             </lightning-layout>
@@ -428,26 +580,41 @@
                         <lightning-accordion-section name="icons" label="Icons and CSS">
                             <lightning-layout multiple-rows>
                                 <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-input type="toggle" label="Show Icon" checked={draftMapping.fieldShowIcon} data-field="fieldShowIcon" onchange={handleMappingChange}></lightning-input>
+                                    <div class="slds-form-element">
+                                        <div class="slds-form-element__label slds-m-right_none">
+                                            <span>Show Icon</span>
+                                            <lightning-helptext content="Displays an SLDS utility icon inside the input field. When enabled, Icon Name is required." class="slds-m-left_xx-small"></lightning-helptext>
+                                        </div>
+                                        <div class="slds-form-element__control">
+                                            <lightning-input type="toggle" label="Show Icon" variant="label-hidden" checked={draftMapping.fieldShowIcon} data-field="fieldShowIcon" onchange={handleMappingChange}></lightning-input>
+                                        </div>
+                                    </div>
                                 </lightning-layout-item>
                                 <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-input label="Icon Name" value={draftMapping.fieldIconName} data-field="fieldIconName" onchange={handleMappingChange} field-level-help="Lightning icon, for example utility:preview"></lightning-input>
+                                    <lightning-input label="Field Class" value={draftMapping.fieldClass} data-field="fieldClass" onchange={handleMappingChange} field-level-help="Optional CSS classes applied directly to the input element for custom styling or SLDS spacing."></lightning-input>
                                 </lightning-layout-item>
-                                <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-input label="Toggle Icon Name" value={draftMapping.fieldToggleIconName} data-field="fieldToggleIconName" onchange={handleMappingChange}></lightning-input>
-                                </lightning-layout-item>
-                                <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-combobox label="Toggle Type" value={draftMapping.fieldToggleType} options={fieldToggleTypeOptions} data-field="fieldToggleType" onchange={handleMappingCombobox}></lightning-combobox>
-                                </lightning-layout-item>
-                                <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-input label="Field Class" value={draftMapping.fieldClass} data-field="fieldClass" onchange={handleMappingChange}></lightning-input>
-                                </lightning-layout-item>
-                                <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-input label="Parent Class" value={draftMapping.fieldParentClass} data-field="fieldParentClass" onchange={handleMappingChange}></lightning-input>
-                                </lightning-layout-item>
-                                <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
-                                    <lightning-input label="Icon Class" value={draftMapping.fieldIconClass} data-field="fieldIconClass" onchange={handleMappingChange}></lightning-input>
-                                </lightning-layout-item>
+                                <template if:true={draftMapping.fieldShowIcon}>
+                                    <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
+                                        <lightning-combobox label="Icon Name" value={draftMapping.fieldIconName} options={iconNameOptions} data-field="fieldIconName" required={isIconNameRequired} onchange={handleMappingCombobox} field-level-help="SLDS 2 utility icon displayed inside the field, for example utility:preview or utility:email. Required when Show Icon is enabled."></lightning-combobox>
+                                    </lightning-layout-item>
+                                    <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
+                                        <lightning-combobox label="Icon Position" value={draftMapping.iconPosition} options={iconPositionOptions} data-field="iconPosition" onchange={handleMappingCombobox} field-level-help="Left or Right places the icon on that side of the field. Parent Class and Icon Class are set automatically from Field Label Variant. Choose Custom to enter the classes yourself."></lightning-combobox>
+                                    </lightning-layout-item>
+                                    <template if:true={showCustomIconClasses}>
+                                        <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
+                                            <lightning-input label="Parent Class" value={draftMapping.fieldParentClass} data-field="fieldParentClass" required onchange={handleMappingChange} field-level-help="CSS classes applied to the field's parent container, for example SLDS input-has-icon classes to position the icon left or right. Required when Icon Position is Custom."></lightning-input>
+                                        </lightning-layout-item>
+                                        <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
+                                            <lightning-input label="Icon Class" value={draftMapping.fieldIconClass} data-field="fieldIconClass" required onchange={handleMappingChange} field-level-help="CSS classes applied to the icon element to control its alignment, size, or appearance inside the input. Required when Icon Position is Custom."></lightning-input>
+                                        </lightning-layout-item>
+                                    </template>
+                                    <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
+                                        <lightning-combobox label="Toggle Type" value={draftMapping.fieldToggleType} options={fieldToggleTypeOptions} data-field="fieldToggleType" onchange={handleMappingCombobox} field-level-help="Input type switched to when the user clicks the field icon, for example changing a password field to text to reveal its value."></lightning-combobox>
+                                    </lightning-layout-item>
+                                    <lightning-layout-item size="12" medium-device-size="6" padding="around-small">
+                                        <lightning-combobox label="Toggle Icon Name" value={draftMapping.fieldToggleIconName} options={toggleIconNameOptions} data-field="fieldToggleIconName" onchange={handleMappingCombobox} field-level-help="SLDS 2 utility icon shown after the user clicks the field icon to toggle its state, for example utility:hide when revealing a password."></lightning-combobox>
+                                    </lightning-layout-item>
+                                </template>
                             </lightning-layout>
                         </lightning-accordion-section>
                     </lightning-accordion>
@@ -455,88 +622,6 @@
                 <footer class="slds-modal__footer">
                     <lightning-button label="Cancel" onclick={closeMappingModal}></lightning-button>
                     <lightning-button variant="brand" label="Save mapping" onclick={handleSaveMapping} disabled={isBusy} class="slds-m-left_x-small"></lightning-button>
-                </footer>
-            </div>
-        </section>
-        <div class="slds-backdrop slds-backdrop_open"></div>
-    </template>
-
-    <template if:true={showModeModal}>
-        <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open slds-modal_medium mode-modal">
-            <div class="slds-modal__container">
-                <header class="slds-modal__header">
-                    <lightning-button-icon class="slds-modal__close" icon-name="utility:close" alternative-text="Close" variant="bare-inverse" onclick={closeModeModal}></lightning-button-icon>
-                    <h2 class="slds-modal__title">Apply {selectedModeLabel}?</h2>
-                </header>
-                <div class="slds-modal__content slds-p-around_medium">
-                    <p class="slds-m-bottom_small">This sets Login and Self Registration to {selectedModeLabel}.</p>
-                    <p class="slds-m-bottom_medium">{modeSummary}</p>
-
-                    <template if:true={showModeSiteAndProfile}>
-                        <h3 class="slds-text-heading_small slds-m-bottom_small">Site and profile</h3>
-                        <p class="slds-text-body_small slds-m-bottom_small">
-                            The profile is used when Self Registration creates the user. It must be a Customer or Partner Community profile that is a member of the selected site. Login does not need its own profile.
-                        </p>
-                        <template if:true={hasSiteOptions}>
-                            <lightning-combobox
-                                class="slds-m-bottom_small"
-                                label="Site"
-                                value={draftSiteNetworkId}
-                                options={siteOptions}
-                                placeholder="Select a site"
-                                required
-                                onchange={handleModeSiteChange}>
-                            </lightning-combobox>
-                            <lightning-combobox
-                                class="slds-m-bottom_small"
-                                label="Passwordless Profile"
-                                value={draftProfileId}
-                                options={modeProfileOptions}
-                                placeholder="Select a member profile"
-                                required
-                                disabled={profileComboboxDisabled}
-                                field-level-help="The selected profile name is stored on the Self Registration Settings record."
-                                onchange={handleModeProfileChange}>
-                            </lightning-combobox>
-                            <template if:true={isLoadingProfiles}>
-                                <p class="slds-text-body_small slds-m-bottom_small">Loading member profiles…</p>
-                            </template>
-                            <template if:true={draftSiteNetworkId}>
-                                <template if:false={isLoadingProfiles}>
-                                    <template if:false={hasModeProfileOptions}>
-                                        <p class="slds-text-color_error slds-m-bottom_small">No Customer or Partner Community member profiles were found for this site.</p>
-                                    </template>
-                                </template>
-                            </template>
-                        </template>
-                        <template if:false={hasSiteOptions}>
-                            <p class="slds-text-color_error slds-m-bottom_small">No active Experience Cloud sites were found. Add a site before applying a passwordless mode.</p>
-                        </template>
-                    </template>
-
-                    <template if:true={showModeMessages}>
-                        <h3 class="slds-text-heading_small slds-m-top_small slds-m-bottom_small">Verification messages</h3>
-                        <p class="slds-text-body_small slds-m-bottom_small">Confirm the messages shown when sending or checking a verification code.</p>
-                        <lightning-input
-                            class="slds-m-bottom_small"
-                            label="Failed Code Verification Message"
-                            value={draftFailedCodeMessage}
-                            data-field="failedCodeVerificationMessage"
-                            onchange={handleModeMessageChange}
-                            field-level-help="Shown if the verification code entered by the user cannot be verified.">
-                        </lightning-input>
-                        <lightning-input
-                            label="Error Sending Verification Code"
-                            value={draftSendCodeError}
-                            data-field="portalErrorSendVerificationCode"
-                            onchange={handleModeMessageChange}
-                            field-level-help="Shown if a verification code cannot be sent to the user.">
-                        </lightning-input>
-                    </template>
-                </div>
-                <footer class="slds-modal__footer">
-                    <lightning-button label="Cancel" onclick={closeModeModal}></lightning-button>
-                    <lightning-button variant="brand" label="Apply mode" onclick={confirmModeSwitch} class="slds-m-left_x-small"></lightning-button>
                 </footer>
             </div>
         </section>

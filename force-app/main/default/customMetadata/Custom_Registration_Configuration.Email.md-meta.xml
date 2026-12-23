@@ -126,4 +126,8 @@
         <field>Portal_API_Name__c</field>
         <value xsi:type="xsd:string">ALL</value>
     </values>
+    <values>
+        <field>Validate_Email_Domain__c</field>
+        <value xsi:type="xsd:boolean">true</value>
+    </values>
 </CustomMetadata>

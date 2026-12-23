@@ -10,6 +10,7 @@ public without sharing class SiteUtilities {
     public static final String LOGIN_COMPONENT_NAME = 'Login';
     public static final String LOGIN_LOGGING_RECORD = 'Login_Logging';
     public static final String SELF_REG_LOGGING_RECORD = 'Self_Registration_Logging';
+    public static final String ALL_PORTALS = 'ALL';
     public static final String SMS_LICENCE_NAME = 'setting/force.com/orgValue.IdentityVerificationCredits';
     public static final String INFORMATION_LOG_TYPE = 'Information';
     public static final String ERROR_LOG_TYPE = 'Error';
@@ -24,7 +25,6 @@ public without sharing class SiteUtilities {
     public static final String OUTCOME_PASSWORD_VALIDATION_FAILED = 'Password Validation Failed';
     public static final String OUTCOME_RECORD_CREATE_FAILED = 'Record Create Failed';
     public static final String OUTCOME_USER_CREATE_FAILED = 'User Create Failed';
-    public static final String OUTCOME_RECORD_DELETE_FAILED = 'Record Delete Failed';
     public static final String OUTCOME_QUERY_ERROR = 'Query Error';
     public static final String OUTCOME_CONFIGURATION_ERROR = 'Configuration Error';
     public static final String OUTCOME_NO_RECORD_FOUND = 'No Record Found';
@@ -33,10 +33,28 @@ public without sharing class SiteUtilities {
     public static final String OUTCOME_VERIFICATION_SEND_FAILED = 'Verification Send Failed';
     public static final String OUTCOME_VERIFICATION_FAILED = 'Verification Failed';
     public static final String OUTCOME_VERIFICATION_SUCCESS = 'Verification Success';
+    public static final String OUTCOME_EMAIL_DOMAIN_REJECTED = 'Email Domain Rejected';
+    public static final String EMAIL_DOMAIN_VALIDATOR_ERROR = 'The Email Domain Validator Class on Self Registration Settings must be an Apex class that implements EmailDomainValidator.';
+    public static final String EMAIL_DOMAIN_FALLBACK_MESSAGE = 'This email address is not accepted.';
+    public static final String GUEST_FORM_ERROR = 'There was a problem loading the form. Please try again later.';
+    public static final String GUEST_EMAIL_ERROR = 'There was a problem validating the email address. Please try again later.';
+    private static final Set<String> REDACTED_FORM_FIELDS = new Set<String>{'password', 'confirmpassword', 'verificationcode', 'identifier'};
+    //private static final Set<String> MASKED_PHONE_FIELDS = new Set<String>{'mobilephone', 'personmobilephone'};
+    private static final Set<String> PROTECTED_REGISTRATION_FIELDS = new Set<String>{'id', 'profileid', 'contactid', 'accountid', 'recordtypeid', 'userroleid', 'ownerid', 'isactive'};
+    private static final Set<String> PASSWORD_MODE_FIELDS = new Set<String>{'password', 'confirmpassword', 'firstname', 'lastname'};
+    private static final Set<String> PASSWORDLESS_MODE_FIELDS = new Set<String>{'identifier', 'verificationcode'};
+    private static final Set<String> SMS_MODE_FIELDS = new Set<String>{'mobilephone', 'personmobilephone', 'countrycode'};
+    private static final Set<String> EMAIL_MODE_FIELDS = new Set<String>{'email', 'personemail'};
+    private static final Pattern PERSON_ACCOUNT_FIELD_PATTERN = Pattern.compile('^Person[A-Z].*');
+    private static final Pattern QUERY_BIND_PATTERN = Pattern.compile(':\\s*([A-Za-z_][A-Za-z0-9_]*)');
+    private static final String QUERY_STRING_LITERAL_REGEX = '\'(?:\\\\.|[^\'\\\\])*\'';
+    public static final String PERSON_ACCOUNT_OBJECT_TYPE = 'Person Account';
 
     public static Map<String, Auth.VerificationMethod> methods = new Map<String, Auth.VerificationMethod>{'Email' => Auth.VerificationMethod.EMAIL, 'SMS' => Auth.VerificationMethod.SMS};
     public static List<String> messages = new List<String>();
     public static String siteName = Site.getName();
+    private static Map<String, Set<String>> configuredFieldNamesByComponent = new Map<String, Set<String>>();
+    private static Map<String, Custom_Experience_Cloud_Setting__mdt> settingsBySiteAndType = new Map<String, Custom_Experience_Cloud_Setting__mdt>();
 
     // Test-visible wrapper for Custom Metadata to allow mocking in tests
     @TestVisible
@@ -53,6 +71,10 @@ public without sharing class SiteUtilities {
     // Test-visible mock for the component settings map returned by getComponentSettings. Uses the unified camelCase keys.
     @TestVisible
     public static Map<String, Object> mockComponentSettings;
+
+    // When set, registration uses this validator instead of constructing the configured Apex class.
+    @TestVisible
+    private static EmailDomainValidator mockEmailDomainValidator;
     
     // Test-visible flag to simulate exception in sendVerificationCode
     @TestVisible
@@ -77,12 +99,11 @@ public without sharing class SiteUtilities {
 
     /**
      * @description Maps a component type to the packaged Custom Experience Cloud Setting DeveloperName.
-     * Login uses Login_Logging; Self Registration uses Self_Registration_Logging.
+     * Login uses Login_Logging; Self Registration uses Self_Registration_Logging. These are the ALL records every site falls back to.
      * @param componentType LOGIN_COMPONENT_NAME or SELF_REG_COMPONENT_NAME.
-     * @return the DeveloperName of the settings record for that component.
+     * @return the DeveloperName of the packaged settings record for that component.
      */
-    @TestVisible
-    private static String getSettingsDeveloperName(String componentType) {
+    public static String getSettingsDeveloperName(String componentType) {
         if (componentType == LOGIN_COMPONENT_NAME) {
             return LOGIN_LOGGING_RECORD;
         }
@@ -93,10 +114,257 @@ public without sharing class SiteUtilities {
     }
 
     /**
+     * @description True when a settings record applies to every site. A blank Portal Name counts as ALL.
+     */
+    public static Boolean isAllPortalsSetting(Custom_Experience_Cloud_Setting__mdt setting) {
+        return String.isBlank(setting.Portal_Name__c) || setting.Portal_Name__c == ALL_PORTALS;
+    }
+
+    /**
+     * @description Picks the settings record a site uses: its own record first, then the ALL record.
+     * When several ALL records exist, the packaged record wins.
+     * @param candidates settings records of one component type.
+     * @param componentType LOGIN_COMPONENT_NAME or SELF_REG_COMPONENT_NAME.
+     * @param portalName the Site API name, or ALL.
+     * @return the record to use, or null if there is none.
+     */
+    public static Custom_Experience_Cloud_Setting__mdt selectSettingForPortal(List<Custom_Experience_Cloud_Setting__mdt> candidates, String componentType, String portalName) {
+        Custom_Experience_Cloud_Setting__mdt packagedDefault;
+        Custom_Experience_Cloud_Setting__mdt otherDefault;
+        Boolean wantsSite = String.isNotBlank(portalName) && portalName != ALL_PORTALS;
+        String packagedName = getSettingsDeveloperName(componentType);
+
+        for (Custom_Experience_Cloud_Setting__mdt candidate : candidates) {
+            if (wantsSite && candidate.Portal_Name__c == portalName) {
+                return candidate;
+            }
+            if (isAllPortalsSetting(candidate)) {
+                if (candidate.DeveloperName == packagedName) {
+                    packagedDefault = candidate;
+                }
+                else if (otherDefault == null) {
+                    otherDefault = candidate;
+                }
+            }
+        }
+        return packagedDefault != null ? packagedDefault : otherDefault;
+    }
+
+    private static Custom_Experience_Cloud_Setting__mdt loadSettingForSite(String componentType) {
+        String cacheKey = componentType + '|' + siteName;
+        if (settingsBySiteAndType.containsKey(cacheKey)) {
+            return settingsBySiteAndType.get(cacheKey);
+        }
+        List<Custom_Experience_Cloud_Setting__mdt> candidates = [
+            SELECT DeveloperName, Type__c, Portal_Name__c, Enable__c, Button_Label__c, Button_Waiting_Message__c, Button_Awaiting_Code_Message__c,
+                   Portal_Redirect__c, Enable_Passwordless_Login__c, Passwordless_Method__c, Passwordless_Profile_Id__c,
+                   Failed_Code_Verification_Message__c, Portal_Error_Send_Verification_Code__c, Block_User_Error_Message__c,
+                   Incorrect_User_Credentials_Error__c, User_Locked_Out_Error_Message__c, Custom_Query__c, Access_Level_Mode__c,
+                   Send_Email_Confirmation__c, Email_Domain_Validator_Class__c, Blocked_Email_Domains__c, Password_Match_Error__c, Username_Taken_Message__c, No_Record_Found_Error__c,
+                   Multiple_Records_Found_Error__c, Error_On_Create__c, Portal_Login_Error__c, Portal_Registration_Error__c,
+                   Portal_Registration_User_Exists__c, Create_Not_Found__c, Object_Create_Type__c, Person_Account_Record_Type__c,
+                   Account_Id__c
+            FROM Custom_Experience_Cloud_Setting__mdt
+            WHERE Type__c = :componentType
+            WITH SECURITY_ENFORCED
+        ];
+        Custom_Experience_Cloud_Setting__mdt setting = selectSettingForPortal(candidates, componentType, siteName);
+        settingsBySiteAndType.put(cacheKey, setting);
+        return setting;
+    }
+
+    /**
+     * @description Whether the authentication mode shows a field. Password, passwordless, SMS and Email fields follow the mode
+     * of the site's own settings, so one site's mode never changes the fields another site shows.
+     * @param fieldName the Field API Name on the mapping.
+     * @param passwordless true when Enable Passwordless Login is on.
+     * @param smsMode true when the passwordless method is SMS.
+     * @return true or false for fields the mode controls, or null for every other field.
+     */
+    public static Boolean isFieldShownInMode(String fieldName, Boolean passwordless, Boolean smsMode) {
+        String key = fieldName == null ? '' : fieldName.toLowerCase();
+        if (PASSWORD_MODE_FIELDS.contains(key)) {
+            return !passwordless;
+        }
+        if (PASSWORDLESS_MODE_FIELDS.contains(key)) {
+            return passwordless;
+        }
+        if (SMS_MODE_FIELDS.contains(key)) {
+            return smsMode;
+        }
+        if (EMAIL_MODE_FIELDS.contains(key)) {
+            return !smsMode;
+        }
+        return null;
+    }
+
+    /**
+     * @description Bind variables in a Custom Query that the authentication mode hides from the form, e.g. :Email in SMS mode.
+     * A hidden field is never submitted, so the query fails with a missing bind variable when someone registers.
+     * Text inside quoted string literals is ignored so values such as 'a:b' are not read as binds.
+     * @param customQuery the Custom Query from the Self Registration settings.
+     * @param passwordless true when Enable Passwordless Login is on.
+     * @param smsMode true when the passwordless method is SMS.
+     * @return the hidden bind names in the order they appear, without duplicates.
+     */
+    public static List<String> customQueryBindsHiddenByMode(String customQuery, Boolean passwordless, Boolean smsMode) {
+        List<String> hiddenBinds = new List<String>();
+        if (String.isBlank(customQuery)) {
+            return hiddenBinds;
+        }
+        Matcher bindMatcher = QUERY_BIND_PATTERN.matcher(customQuery.replaceAll(QUERY_STRING_LITERAL_REGEX, '\'\''));
+        while (bindMatcher.find()) {
+            String bindName = bindMatcher.group(1);
+            if (isFieldShownInMode(bindName, passwordless, smsMode) == false && !hiddenBinds.contains(bindName)) {
+                hiddenBinds.add(bindName);
+            }
+        }
+        return hiddenBinds;
+    }
+
+    /**
+     * @description Describes Custom Query binds the authentication mode hides from the form.
+     * @return a message for the admin, or null when every bind the mode controls is shown.
+     */
+    public static String customQueryModeError(String customQuery, Boolean passwordless, Boolean smsMode) {
+        List<String> hiddenBinds = customQueryBindsHiddenByMode(customQuery, passwordless, smsMode);
+        if (hiddenBinds.isEmpty()) {
+            return null;
+        }
+        String modeLabel = !passwordless ? 'Password' : (smsMode ? 'Passwordless (SMS)' : 'Passwordless (Email)');
+        return 'The Custom Query uses :' + String.join(hiddenBinds, ', :') + ' but the ' + modeLabel +
+            ' mode hides that field on the form, so the query will fail when someone registers. Change the Custom Query to bind a field this mode shows.';
+    }
+
+    /**
+     * @description Person Account fields (PersonEmail, PersonMobilePhone, PersonBirthdate and similar) only exist for Person Accounts.
+     */
+    public static Boolean isPersonAccountField(String fieldName) {
+        return String.isNotBlank(fieldName) && PERSON_ACCOUNT_FIELD_PATTERN.matcher(fieldName).matches();
+    }
+
+    /**
+     * @description The standard field a Person Account field stands in for, e.g. PersonEmail -> Email. Null for any other field.
+     */
+    public static String standardFieldFor(String personFieldName) {
+        return isPersonAccountField(personFieldName) ? personFieldName.substring('Person'.length()) : null;
+    }
+
+    /**
+     * @description Whether the Self Registration model (Object Create Type) shows a field. A Person Account site uses the Person*
+     * mapping in place of its standard pair (PersonEmail instead of Email), and a Contact site uses the standard field and never Person*.
+     * @param fieldName the Field API Name on the mapping.
+     * @param registrationModel the Object Create Type, or blank when the model does not apply (Login, or not set).
+     * @param fieldKeys lower case Field API Names of the other mappings the site uses, to find each field's pair.
+     * @return false when the model replaces the field, true when the model uses it in place of its pair, or null for every other field.
+     */
+    public static Boolean isFieldShownInModel(String fieldName, String registrationModel, Set<String> fieldKeys) {
+        if (String.isBlank(registrationModel) || String.isBlank(fieldName)) {
+            return null;
+        }
+        Boolean personAccountModel = registrationModel == PERSON_ACCOUNT_OBJECT_TYPE;
+        if (isPersonAccountField(fieldName)) {
+            if (!personAccountModel) {
+                return false;
+            }
+            return fieldKeys.contains(standardFieldFor(fieldName).toLowerCase()) ? true : null;
+        }
+        if (fieldKeys.contains(('Person' + fieldName).toLowerCase())) {
+            return !personAccountModel;
+        }
+        return null;
+    }
+
+    /**
+     * @description Adds each submitted Person* value under its standard name and each standard value under its Person* name when
+     * that name was not submitted, so a Custom Query such as "WHERE PersonEmail = :Email" works whichever field of the pair the form shows.
+     * @param formInputs the submitted form values.
+     * @return a copy of formInputs with the paired names added.
+     */
+    public static Map<String, Object> withPairedFieldBinds(Map<String, Object> formInputs) {
+        Map<String, Object> binds = new Map<String, Object>(formInputs);
+        for (String key : formInputs.keySet()) {
+            String pairedKey = isPersonAccountField(key) ? standardFieldFor(key) : 'Person' + key;
+            if (!binds.containsKey(pairedKey)) {
+                binds.put(pairedKey, formInputs.get(key));
+            }
+        }
+        return binds;
+    }
+
+    private static String firstFormValue(Map<String, Object> formJson, String fieldName, String fallbackFieldName) {
+        String value = convertToString(formJson.get(fieldName));
+        return String.isNotBlank(value) ? value : convertToString(formJson.get(fallbackFieldName));
+    }
+
+    /**
+     * @description Picks the field mappings a site shows: the site's own mappings, plus the ALL mappings for any Field API Name
+     * the site has no mapping for. A site mapping is used exactly as saved and never takes values from the ALL mapping it hides;
+     * an inactive site mapping still hides the ALL mapping, so the field is not shown on that site.
+     * Fields the authentication mode controls are then shown or hidden by the mode.
+     * @param records mapping records for the site and ALL, in display order.
+     * @param portalName the Site API name, or blank outside a site.
+     * @param passwordless true when the component's settings enable passwordless login.
+     * @param smsMode true when the passwordless method is SMS.
+     * @return the mappings to show, in the order supplied.
+     */
+    @TestVisible
+    private static List<SObject> resolveMappingsForSite(List<SObject> records, String portalName, Boolean passwordless, Boolean smsMode) {
+        return resolveMappingsForSite(records, portalName, passwordless, smsMode, null);
+    }
+
+    /**
+     * @description As above, and also applies the Self Registration model: a Contact site never shows Person* mappings, and a
+     * Person Account site shows a Person* mapping in place of its standard pair (PersonEmail instead of Email).
+     * @param registrationModel the Self Registration Object Create Type, or blank for Login.
+     */
+    @TestVisible
+    private static List<SObject> resolveMappingsForSite(List<SObject> records, String portalName, Boolean passwordless, Boolean smsMode, String registrationModel) {
+        Boolean forSite = String.isNotBlank(portalName) && portalName != ALL_PORTALS;
+        Set<String> siteFieldNames = new Set<String>();
+        if (forSite) {
+            for (SObject record : records) {
+                if (convertToString(record.get('Portal_API_Name__c')) == portalName) {
+                    siteFieldNames.add(convertToString(record.get('Field_Name__c')).toLowerCase());
+                }
+            }
+        }
+
+        List<SObject> resolved = new List<SObject>();
+        for (SObject record : records) {
+            String portal = convertToString(record.get('Portal_API_Name__c'));
+            String fieldName = convertToString(record.get('Field_Name__c'));
+            Boolean isSiteMapping = forSite && portal == portalName;
+            if (!isSiteMapping && (portal != ALL_PORTALS || siteFieldNames.contains(fieldName.toLowerCase()))) {
+                continue;
+            }
+            if (!convertToBoolean(record.get('Active__c')) || isFieldShownInMode(fieldName, passwordless, smsMode) == false) {
+                continue;
+            }
+            resolved.add(record);
+        }
+
+        if (String.isBlank(registrationModel)) {
+            return resolved;
+        }
+        Set<String> shownFieldKeys = new Set<String>();
+        for (SObject record : resolved) {
+            shownFieldKeys.add(convertToString(record.get('Field_Name__c')).toLowerCase());
+        }
+        List<SObject> shownInModel = new List<SObject>();
+        for (SObject record : resolved) {
+            if (isFieldShownInModel(convertToString(record.get('Field_Name__c')), registrationModel, shownFieldKeys) != false) {
+                shownInModel.add(record);
+            }
+        }
+        return shownInModel;
+    }
+
+    /**
      * @description Loads the behavioural settings for a component from Custom_Experience_Cloud_Setting__mdt.
      * NOTE: Deliberately NOT @AuraEnabled. These settings contain the custom query, Account Id and access level mode which must never be
      * discoverable by the guest user. Apex loads them server side and ignores anything sent up from the client.
-     * @param componentType LOGIN_COMPONENT_NAME or SELF_REG_COMPONENT_NAME. Matched on Type__c and DeveloperName (Login_Logging or Self_Registration_Logging).
+     * @param componentType LOGIN_COMPONENT_NAME or SELF_REG_COMPONENT_NAME. Uses the record whose Portal Name matches the current site, otherwise the ALL record.
      * @return a map of the settings using the unified camelCase keys shared by both components.
      */
     public static Map<String, Object> getComponentSettings(String componentType) {
@@ -104,28 +372,12 @@ public without sharing class SiteUtilities {
             return mockComponentSettings;
         }
 
-        String developerName = getSettingsDeveloperName(componentType);
-        List<Custom_Experience_Cloud_Setting__mdt> settings = [
-            SELECT DeveloperName, Type__c, Enable__c, Button_Label__c, Button_Waiting_Message__c, Button_Awaiting_Code_Message__c,
-                   Portal_Redirect__c, Enable_Passwordless_Login__c, Passwordless_Method__c, Passwordless_Profile_Id__c,
-                   Failed_Code_Verification_Message__c, Portal_Error_Send_Verification_Code__c, Block_User_Error_Message__c,
-                   Incorrect_User_Credentials_Error__c, User_Locked_Out_Error_Message__c, Custom_Query__c, Access_Level_Mode__c,
-                   Send_Email_Confirmation__c, Password_Match_Error__c, Username_Taken_Message__c, No_Record_Found_Error__c,
-                   Multiple_Records_Found_Error__c, Error_On_Create__c, Portal_Login_Error__c, Portal_Registration_Error__c,
-                   Portal_Registration_User_Exists__c, Create_Not_Found__c, Object_Create_Type__c, Person_Account_Record_Type__c,
-                   Account_Id__c
-            FROM Custom_Experience_Cloud_Setting__mdt
-            WHERE Type__c = :componentType
-            AND DeveloperName = :developerName
-            WITH SECURITY_ENFORCED
-            LIMIT 1
-        ];
+        Custom_Experience_Cloud_Setting__mdt setting = loadSettingForSite(componentType);
 
-        if (settings.isEmpty()) {
-            throw new ComponentSettingsException('No Custom Experience Cloud Setting record was found with a Type of "' + componentType + '" and Developer Name "' + developerName + '".');
+        if (setting == null) {
+            throw new ComponentSettingsException('No Custom Experience Cloud Setting record was found with a Type of "' + componentType + '" for site "' + siteName + '" or ALL.');
         }
 
-        Custom_Experience_Cloud_Setting__mdt setting = settings[0];
         Map<String, Object> componentSettings = new Map<String, Object>();
 
         componentSettings.put('loggingEnabled', setting.Enable__c);
@@ -144,6 +396,8 @@ public without sharing class SiteUtilities {
         componentSettings.put('customQuery', setting.Custom_Query__c);
         componentSettings.put('accessLevelMode', setting.Access_Level_Mode__c);
         componentSettings.put('sendEmailConfirmation', setting.Send_Email_Confirmation__c);
+        componentSettings.put('emailDomainValidatorClass', setting.Email_Domain_Validator_Class__c);
+        componentSettings.put('blockedEmailDomains', setting.Blocked_Email_Domains__c);
         componentSettings.put('passwordMatchError', setting.Password_Match_Error__c);
         componentSettings.put('usernameTakenMessage', setting.Username_Taken_Message__c);
         componentSettings.put('noRecordFoundError', setting.No_Record_Found_Error__c);
@@ -175,15 +429,22 @@ public without sharing class SiteUtilities {
 
         try {
             Map<String, Object> settings = getComponentSettings(componentType);
-            return JSON.serialize(new Map<String, Object>{
+            Map<String, Object> displaySettings = new Map<String, Object>{
                 'buttonLabel' => settings.get('buttonLabel'),
                 'buttonWaitingMessage' => settings.get('buttonWaitingMessage'),
                 'buttonAwaitingCodeMessage' => settings.get('buttonAwaitingCodeMessage'),
-                'passwordMatchError' => settings.get('passwordMatchError')
-            });
+                'passwordMatchError' => settings.get('passwordMatchError'),
+                'siteBaseUrl' => Site.getBaseSecureUrl()
+            };
+            //The class name stays server side. The form only needs to know whether to ask Apex before submit.
+            if (componentType == SELF_REG_COMPONENT_NAME) {
+                displaySettings.put('emailDomainCheckEnabled', String.isNotBlank(convertToString(settings.get('emailDomainValidatorClass'))));
+            }
+            return JSON.serialize(displaySettings);
         }
         catch(ComponentSettingsException ex) {
-            throw new AuraHandledException(ex.getMessage());
+            messages.add(ex.getMessage());
+            throw createGuestException(GUEST_FORM_ERROR);
         }
     }
 
@@ -218,6 +479,22 @@ public without sharing class SiteUtilities {
 
         if(objectToQuery == 'Account' && !SiteRegistrationController.isPersonAccountEnabled()) {
             return 'Person Accounts are not enabled on this org so you cannot use Accounts in a Custom Query.';
+        }
+
+        Boolean passwordless = convertToBoolean(settings.get('enablePasswordlessLogin'));
+        String customQueryModeError = customQueryModeError(customQuery, passwordless, passwordless && convertToString(settings.get('passwordlessMethod')) == 'SMS');
+        if(String.isNotBlank(customQueryModeError)) {
+            return customQueryModeError;
+        }
+
+        String emailDomainValidatorClass = convertToString(settings.get('emailDomainValidatorClass'));
+        String emailDomainValidatorError = validateEmailDomainValidatorClass(emailDomainValidatorClass);
+        if(String.isNotBlank(emailDomainValidatorError)) {
+            return emailDomainValidatorError;
+        }
+        if(BlockedEmailDomainValidator.usesConfigurableDomainList(emailDomainValidatorClass)
+            && BlockedEmailDomainValidator.parseDomains(convertToString(settings.get('blockedEmailDomains'))).isEmpty()) {
+            return BlockedEmailDomainValidator.BLOCKED_DOMAINS_REQUIRED;
         }
 
         //The profile is used to build the unsaved User during passwordless self registration, whether or not a record is created.
@@ -268,6 +545,115 @@ public without sharing class SiteUtilities {
         }
 
         return null;
+    }
+
+    /**
+     * @description Confirms the configured class can be constructed and implements EmailDomainValidator.
+     * A blank class name skips the check.
+     * @param className the Apex class name from Email Domain Validator Class.
+     * @return an error message when the class cannot be used, or null when it is blank or valid.
+     */
+    public static String validateEmailDomainValidatorClass(String className) {
+        if(String.isBlank(className) || mockEmailDomainValidator != null) {
+            return null;
+        }
+        return newEmailDomainValidator(className) == null ? EMAIL_DOMAIN_VALIDATOR_ERROR : null;
+    }
+
+    /**
+     * @description Calls the configured email domain validator for every active Self Registration mapping that has Validate Email Domain
+     * ticked and a value in the submitted form. The mapping decides which fields are checked, so any field can be used. A blank class name,
+     * or a form with no value in a flagged field, does nothing.
+     * @param formInputs the submitted registration values, keyed by Field API Name.
+     * @param settings the Self Registration settings map.
+     * @return the Email Domain Validation Message of the first flagged mapping the validator rejects, or null when every checked value is accepted.
+     * @throws ComponentSettingsException when a class name is set but the class cannot be used.
+     */
+    public static String emailDomainRejectionMessage(Map<String, Object> formInputs, Map<String, Object> settings) {
+        String className = convertToString(settings.get('emailDomainValidatorClass'));
+        if(String.isBlank(className)) {
+            return null;
+        }
+
+        List<CustomConfigurationWrapper> checkedMappings = new List<CustomConfigurationWrapper>();
+        List<String> submittedValues = new List<String>();
+        for(CustomConfigurationWrapper mapping : getMetadataWrappers(SELF_REG_COMPONENT_NAME)) {
+            if(!mapping.validateEmailDomain) {
+                continue;
+            }
+            String value = convertToString(formInputs.get(mapping.fieldName));
+            if(String.isNotBlank(value)) {
+                checkedMappings.add(mapping);
+                submittedValues.add(value);
+            }
+        }
+        if(submittedValues.isEmpty()) {
+            return null;
+        }
+
+        EmailDomainValidator validator = newEmailDomainValidator(className);
+        if(validator == null) {
+            messages.add('Email domain validator "' + className + '" could not be created or does not implement EmailDomainValidator.');
+            throw new ComponentSettingsException(EMAIL_DOMAIN_VALIDATOR_ERROR);
+        }
+
+        for(Integer i = 0; i < submittedValues.size(); i++) {
+            Boolean accepted;
+            try {
+                accepted = validator.isEmailAccepted(submittedValues[i]);
+            }
+            catch(Exception ex) {
+                messages.add('Email domain validator "' + className + '" failed: ' + ex.getMessage());
+                throw new ComponentSettingsException(EMAIL_DOMAIN_VALIDATOR_ERROR);
+            }
+
+            if(accepted == false) {
+                return String.isNotBlank(checkedMappings[i].emailDomainValidationMessage)
+                    ? checkedMappings[i].emailDomainValidationMessage
+                    : EMAIL_DOMAIN_FALLBACK_MESSAGE;
+            }
+        }
+        return null;
+    }
+
+    private static EmailDomainValidator newEmailDomainValidator(String className) {
+        if(mockEmailDomainValidator != null) {
+            return mockEmailDomainValidator;
+        }
+
+        try {
+            Type validatorType = resolveApexType(className);
+            if(validatorType == null) {
+                return null;
+            }
+
+            Object instance = validatorType.newInstance();
+            if(instance instanceof EmailDomainValidator) {
+                return (EmailDomainValidator)instance;
+            }
+            return null;
+        }
+        catch(Exception ex) {
+            messages.add('Unable to create email domain validator "' + className + '": ' + ex.getMessage());
+            return null;
+        }
+    }
+
+    private static Type resolveApexType(String className) {
+        if(String.isBlank(className)) {
+            return null;
+        }
+
+        if(className.contains('.')) {
+            List<String> parts = className.split('\\.');
+            if(parts.size() == 2) {
+                Type namespaced = Type.forName(parts[0], parts[1]);
+                if(namespaced != null) {
+                    return namespaced;
+                }
+            }
+        }
+        return Type.forName(className);
     }
 
     /**
@@ -332,6 +718,8 @@ public without sharing class SiteUtilities {
         List<SObject> metadata = new List<SObject>(); 
         String objectName = (componentName == LOGIN_COMPONENT_NAME) ? 'Custom_Login_Configuration__mdt' : 'Custom_Registration_Configuration__mdt';
         
+        // Only Custom Registration Configuration has Email Domain Validation fields, so Login never selects them.
+        String emailDomainField = componentName == LOGIN_COMPONENT_NAME ? '' : ', Validate_Email_Domain__c, Email_Domain_Validation_Message__c';
         // Query fields explicitly to avoid getAll() truncation issues with Long Text Areas and sort by Display Order
         String query = 'SELECT Active__c, Portal_API_Name__c, Display_Order__c, Field_Type__c, Field_Name__c, ' +
                        'Field_Label__c, Field_Class__c, Minimum_Value__c, Field_Under_Minimum_Range_Message__c, ' +
@@ -341,15 +729,20 @@ public without sharing class SiteUtilities {
                        'Field_Parent_Class__c, Field_Toggle_Icon_Name__c, Field_Toggle_Type__c, ' +
                        'Field_Allow_Auto_Complete__c, Field_Message_Too_Long__c, Field_Picklist_Options__c, ' +
                        'Field_Placeholder__c, Field_Message__c, Field_Validation_REGEX__c, ' +
-                       'Field_Required__c, Field_Required_Message__c, Field_Help_Text__c ' +
+                       'Field_Required__c, Field_Required_Message__c, Field_Help_Text__c' + emailDomainField + ' ' +
                        'FROM ' + objectName + 
-                       ' WHERE Active__c = true AND (Portal_API_Name__c = :siteName OR Portal_API_Name__c = \'ALL\')' +
+                       ' WHERE Portal_API_Name__c = :siteName OR Portal_API_Name__c = \'ALL\'' +
                        ' ORDER BY Display_Order__c ASC';
         
         metadata = Database.query(query);
+
+        Map<String, Object> settings = getComponentSettings(componentName == LOGIN_COMPONENT_NAME ? LOGIN_COMPONENT_NAME : SELF_REG_COMPONENT_NAME);
+        Boolean passwordless = convertToBoolean(settings.get('enablePasswordlessLogin'));
+        Boolean smsMode = passwordless && convertToString(settings.get('passwordlessMethod')) == 'SMS';
+        String registrationModel = componentName == LOGIN_COMPONENT_NAME ? null : convertToString(settings.get('objectCreateType'));
         
         List<CustomConfigurationWrapper> wrappers = new List<CustomConfigurationWrapper>();
-        for (SObject m : metadata) {
+        for (SObject m : resolveMappingsForSite(metadata, siteName, passwordless, smsMode, registrationModel)) {
             wrappers.add(new CustomConfigurationWrapper(m));
         }
         return wrappers;
@@ -381,7 +774,9 @@ public without sharing class SiteUtilities {
             }
         }
         catch(ComponentSettingsException ex) {
-            throw new AuraHandledException(ex.getMessage());
+            messages.add(ex.getMessage());
+            createLogEntry(isLoggingEnabled(componentType), String.join(messages, '\n'), ERROR_LOG_TYPE, componentType, OUTCOME_CONFIGURATION_ERROR);
+            throw createGuestException(GUEST_FORM_ERROR);
         }
 
         try {
@@ -424,6 +819,9 @@ public without sharing class SiteUtilities {
                 fieldMap.put('fieldValue', '');
 
                 for(String key : urlParameters.keySet()) {
+                    if(isSensitiveFormField(key)) {
+                        continue;
+                    }
                     if(mapping.fieldName == key) {
                         if(convertToBoolean(urlParameters.get(key))) {
                             fieldMap.put('fieldChecked', urlParameters.get(key));
@@ -444,7 +842,8 @@ public without sharing class SiteUtilities {
                             System.debug('Error parsing picklist options: ' + e.getMessage());
                             // Fallback to empty list or handle error
                             fieldMap.put('picklistOptions', new List<Object>());
-                            throw new AuraHandledException('There was an issue loading the picklist options. Please check the configuration is valid JSON and try again. ' + e.getMessage());
+                            messages.add('There was an issue loading the picklist options. ' + e.getMessage());
+                            throw createGuestException(GUEST_FORM_ERROR);
                         }
                     } else {
                         fieldMap.put('picklistOptions', new List<Object>());
@@ -468,12 +867,19 @@ public without sharing class SiteUtilities {
                 if(String.isNotBlank(convertToString(mapping.fieldHelpText))) {
                     fieldMap.put('fieldHelpText', mapping.fieldHelpText);
                 }
+
+                //The form only checks the values of mappings with Validate Email Domain ticked. The server still re-checks them on submit.
+                fieldMap.put('validateEmailDomain', mapping.validateEmailDomain);
                 
                 resultList.add(fieldMap);
             }
         }
         catch(Exception ex) {
-            throw new AuraHandledException('There was an issue displaying custom metadata. Please check the configuration and try again. ' + ex.getMessage());
+            if(ex instanceof AuraHandledException) {
+                throw ex;
+            }
+            messages.add('There was an issue displaying custom metadata. ' + ex.getMessage());
+            throw createGuestException(GUEST_FORM_ERROR);
         }
         
         return JSON.serialize(resultList);
@@ -494,11 +900,14 @@ public without sharing class SiteUtilities {
      */
     public static String getPersonAccountRecordTypes(String objectType){        
         List<RecordType> rt = new List<RecordType>([SELECT Id,Name,SobjectType,IsActive FROM RecordType WHERE SobjectType = :objectType AND IsActive = true]);
-        Map<String, String> itemsToAdd = new Map<String,String>();
+        List<Object> recordTypes = new List<Object>();
         for (RecordType r : rt) {
-            itemsToAdd.put(r.Id, '{"label":"' +  r.Name + '","value":"'+  r.Name + '"}');
+            recordTypes.add(new Map<String, Object>{
+                'label' => r.Name,
+                'value' => r.Name
+            });
         }
-        return jsonBuilder('recordTypes', itemsToAdd);
+        return JSON.serialize(new Map<String, Object>{ 'recordTypes' => recordTypes });
     }
 
     /**
@@ -536,6 +945,78 @@ public without sharing class SiteUtilities {
         }
         return false;
     }
+
+    /**
+     * @description Builds a guest-facing exception whose message is the supplied text.
+     * AuraHandledException.getMessage returns a generic script error unless setMessage is called.
+     * @param message the text the guest should see.
+     * @return the exception to throw.
+     */
+    public static AuraHandledException createGuestException(String message) {
+        String guestMessage = String.isNotBlank(message) ? message : 'An unknown error has occurred, please contact us for further assistance.';
+        AuraHandledException guestError = new AuraHandledException(guestMessage);
+        guestError.setMessage(guestMessage);
+        return guestError;
+    }
+
+    /**
+     * @description Returns a copy of submitted form values safe to write to a log.
+     * Passwords, verification codes and identifiers are replaced.
+     * Matching ignores the case of the key.
+     * @param formJson the submitted values.
+     * @return a new map. The original map is left unchanged.
+     */
+    public static Map<String, Object> sanitiseFormInputs(Map<String, Object> formJson) {
+        Map<String, Object> sanitised = new Map<String, Object>();
+        if(formJson == null) {
+            return sanitised;
+        }
+
+        for(String key : formJson.keySet()) {
+            String normalisedKey = key == null ? '' : key.toLowerCase();
+            if(REDACTED_FORM_FIELDS.contains(normalisedKey)) {
+                sanitised.put(key, 'HIDDEN');
+            }
+            /*else if(MASKED_PHONE_FIELDS.contains(normalisedKey)) {
+                sanitised.put(key, maskPhone(convertToString(formJson.get(key))));
+            }*/
+            else {
+                sanitised.put(key, formJson.get(key));
+            }
+        }
+        return sanitised;
+    }
+
+    /**
+     * @description Field API names configured for the Login or Self Registration form.
+     * Protected relationship and security fields are never included, even if a metadata row names them.
+     * @param componentName Login or Self Registration.
+     * @return the allowed field API names.
+     */
+    public static Set<String> getConfiguredFieldNames(String componentName) {
+        if(mockMetadataList == null && configuredFieldNamesByComponent.containsKey(componentName)) {
+            return configuredFieldNamesByComponent.get(componentName);
+        }
+
+        Set<String> fieldNames = new Set<String>();
+        for(CustomConfigurationWrapper mapping : getMetadataWrappers(componentName)) {
+            if(String.isBlank(mapping.fieldName) || PROTECTED_REGISTRATION_FIELDS.contains(mapping.fieldName.toLowerCase())) {
+                continue;
+            }
+            fieldNames.add(mapping.fieldName);
+        }
+        if(mockMetadataList == null) {
+            configuredFieldNamesByComponent.put(componentName, fieldNames);
+        }
+        return fieldNames;
+    }
+
+    /*private static String maskPhone(String phone) {
+        if(String.isBlank(phone) || phone.length() <= 2) {
+            return 'HIDDEN';
+        }
+        return '***' + phone.substring(phone.length() - 2);
+    }*/
     
     /**
      * @description Extracts the dial code portion from a value stored as "code_Country".
@@ -551,25 +1032,6 @@ public without sharing class SiteUtilities {
         return '';
     }
     
-    /**
-     * @description pass in attributes to build up a simple JSON String to return to the LWC to parse
-     * @param  key is a key for the top level JSON structure
-     * @param  itemsToAdd map of string, string to pass the key and value of each JSON element
-     * @return returns a parseable JSON string.
-     */
-    public static String jsonBuilder(String key, Map<String, String> itemsToAdd) {        
-        String jsonStart = '{"' + key + '":[';
-        String jsonString = '';
-        for(String jsonKey : itemsToAdd.keySet()) {
-            if(String.isNotBlank(jsonString)){
-                jsonString += ',';
-            } 
-            jsonString += itemsToAdd.get(jsonKey); 
-        }
-        jsonString +=  ']}';
-        return jsonStart + jsonString;
-    }
-
     /** 
      * @description Create a Platform Event (Error Log) which a Flow subscribes. The platform event contains a list of messages to log in a custom object. Off by default, turn on with the Enable Logging field on the Custom Experience Cloud Setting record.
      * @param loggingEnabled - the 'loggingEnabled' value from the component settings, sourced from Enable__c on Custom_Experience_Cloud_Setting__mdt
@@ -626,34 +1088,18 @@ public without sharing class SiteUtilities {
     * @param componentType - 'Login' or 'Self Registration'. Matched on Type__c and DeveloperName (Login_Logging or Self_Registration_Logging).
     * @return true/false depending on setting value.
     */
-    @AuraEnabled(cacheable=true)
     public static Boolean isLoggingEnabled(String componentType) {
         // If mock data is set in tests, use it
         if (mockLoggingSettings != null && mockLoggingSettings.containsKey(componentType)) {
             return mockLoggingSettings.get(componentType);
         }
 
-        String developerName;
-        if (componentType == LOGIN_COMPONENT_NAME) {
-            developerName = LOGIN_LOGGING_RECORD;
-        }
-        else if (componentType == SELF_REG_COMPONENT_NAME) {
-            developerName = SELF_REG_LOGGING_RECORD;
-        }
-        else {
+        if (componentType != LOGIN_COMPONENT_NAME && componentType != SELF_REG_COMPONENT_NAME) {
             return false;
         }
 
-        List<Custom_Experience_Cloud_Setting__mdt> logSetting = [
-            SELECT Id, Enable__c
-            FROM Custom_Experience_Cloud_Setting__mdt
-            WHERE Type__c = :componentType
-            AND DeveloperName = :developerName
-            WITH SECURITY_ENFORCED
-            LIMIT 1
-        ];
-
-        return !logSetting.isEmpty() && logSetting[0].Enable__c;
+        Custom_Experience_Cloud_Setting__mdt setting = loadSettingForSite(componentType);
+        return setting != null && setting.Enable__c;
     }
 
     /**
@@ -738,10 +1184,10 @@ public without sharing class SiteUtilities {
      * NOTE: Does not use WITH SECURITY_ENFORCED as issues are encountered accessing some fields with the Guest User.
      * @param  username pass the username from the form as a string
      * @param mobilePhone pass the mobile phone from the form as a string
-     * @return returns the user if one if found, otherwise null.
+     * @return returns the matching users, or an empty list when none is found or both values are blank.
      */
     public static List<User> getUserIdWithUsername(String username, String mobilePhone) {
-        List<User> u;
+        List<User> u = new List<User>();
         
         if(String.isNotBlank(username)) {
             u = [SELECT Id,Name,Email,Username,ContactId,Contact.AccountId FROM User WHERE Username = :username];
@@ -750,6 +1196,58 @@ public without sharing class SiteUtilities {
             u = [SELECT Id, MobilePhone, IsActive, ContactId, Contact.AccountId FROM User WHERE MobilePhone = :mobilePhone AND IsActive = true ORDER BY CreatedDate DESC LIMIT 1];
         }
         return u;        
+    }
+
+    /**
+     * @description Finds the user for passwordless login. Only active external users who are members of the current site are returned,
+     * so an internal, inactive or other-site user gets the same response as a username that does not exist.
+     * The mobile phone wins when both values are supplied, matching getUserIdWithUsername.
+     * @param username the username or email from the form.
+     * @param mobilePhone the formatted mobile phone from the form.
+     * @return a list containing the matching user, or an empty list.
+     */
+    public static List<User> getPasswordlessLoginUser(String username, String mobilePhone) {
+        List<User> candidates = new List<User>();
+        if(String.isNotBlank(mobilePhone)) {
+            candidates = [SELECT Id, Username, ContactId, Contact.AccountId FROM User WHERE MobilePhone = :mobilePhone AND IsActive = true AND ContactId != null ORDER BY CreatedDate DESC];
+        }
+        else if(String.isNotBlank(username)) {
+            candidates = [SELECT Id, Username, ContactId, Contact.AccountId FROM User WHERE Username = :username AND IsActive = true AND ContactId != null];
+        }
+
+        //Apex tests run outside a site, so there is no network to check membership against.
+        String networkId = Network.getNetworkId();
+        if(candidates.isEmpty() || String.isBlank(networkId)) {
+            return candidates.isEmpty() ? candidates : new List<User>{ candidates[0] };
+        }
+
+        Set<Id> memberIds = new Set<Id>();
+        for(NetworkMember member : [SELECT MemberId FROM NetworkMember WHERE NetworkId = :networkId AND MemberId IN :candidates]) {
+            memberIds.add(member.MemberId);
+        }
+        for(User candidate : candidates) {
+            if(memberIds.contains(candidate.Id)) {
+                return new List<User>{ candidate };
+            }
+        }
+        return new List<User>();
+    }
+
+    /**
+     * @description Builds a verification identifier for a passwordless login that will not receive a code.
+     * Real identifiers are the Base64 of a 15 character verification Id that starts with 0Qt and the org's pod code,
+     * so the placeholder has the same length and alphabet as a real one.
+     * @return a Base64 identifier that matches no real verification.
+     */
+    public static String placeholderVerificationIdentifier() {
+        String base62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+        String counter = '';
+        for(Integer i = 0; i < 5; i++) {
+            Integer index = Math.abs(Math.mod(Crypto.getRandomInteger(), 62));
+            counter += base62.substring(index, index + 1);
+        }
+        String placeholderId = '0Qt' + UserInfo.getOrganizationId().substring(3, 5) + '00000' + counter;
+        return EncodingUtil.base64Encode(Blob.valueOf(placeholderId));
     }
 
     /**
@@ -768,24 +1266,6 @@ public without sharing class SiteUtilities {
         return null;
     }
 
-    /**
-     * @description deleteRecord deletes the recordId specified. This method is called when a verification code validation failure occurs during passwordless login/registration.
-     * @param contactId the Id of a Contact to delete when using Business Accounts & Contacts or an Account when using Person Accounts.
-     */
-    public static void deleteRecord(Id recordId, String type, String componentName, Map<String, Object> lwcSettings) {
-        try {
-            if(type == 'Account') {
-                delete new Account (Id = recordId);
-            }
-            else {  
-                delete new Contact (Id = recordId);
-            }            
-        } catch(Exception e) {
-            SiteUtilities.createLogEntry(convertToBoolean(lwcSettings.get('loggingEnabled')), String.join(messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, componentName, null, null, null, SiteUtilities.OUTCOME_RECORD_DELETE_FAILED);
-            throw new AuraHandledException('An unknown error has occurred, please contact us for further assistance.');
-        }
-    }
-    
     /**
      * @description send a verification code via the specified method e.g. EMAIL, SMS, SALESFORCE_AUTHENTICATOR, TOTP for Self Registration & Login
      * NOTE: The component only supports Email and SMS (if the org is licenced) right now.
@@ -819,20 +1299,54 @@ public without sharing class SiteUtilities {
         }
 
         String candidate = requestedStartUrl.trim();
+        if(containsUnsafeUrlCharacters(candidate)) {
+            messages.add('Requested startURL was rejected as unsafe. Using configured portal redirect instead.');
+            return fallback;
+        }
 
         // Experience Cloud typically supplies a site-relative path e.g. /s/article/My-Article
         if(candidate.startsWith('/') && !candidate.startsWith('//')) {
             return candidate;
         }
 
-        // Absolute URL only when it remains on this Experience Cloud site
+        // Absolute URL only when the host and port are exactly this Experience Cloud site
         String baseUrl = Site.getBaseSecureUrl();
-        if(String.isNotBlank(baseUrl) && candidate.startsWith(baseUrl)) {
+        if(isSameSiteHttpsUrl(candidate, baseUrl)) {
             return candidate;
         }
 
-        messages.add('Requested startURL was rejected as unsafe. Using configured portal redirect instead. Requested: ' + requestedStartUrl);
+        messages.add('Requested startURL was rejected as unsafe. Using configured portal redirect instead.');
         return fallback;
+    }
+
+    private static Boolean containsUnsafeUrlCharacters(String candidate) {
+        return candidate.contains('\\')
+            || candidate.contains('@')
+            || candidate.contains(' ')
+            || candidate.contains('\r')
+            || candidate.contains('\n')
+            || candidate.contains('\t');
+    }
+
+    private static Boolean isSameSiteHttpsUrl(String candidate, String baseUrl) {
+        if(String.isBlank(baseUrl)) {
+            return false;
+        }
+        try {
+            Url parsed = new Url(candidate);
+            Url base = new Url(baseUrl);
+            return parsed.getProtocol() == 'https'
+                && parsed.getHost() != null
+                && parsed.getHost().equalsIgnoreCase(base.getHost())
+                && parsed.getPort() == base.getPort();
+        }
+        catch(Exception ex) {
+            return false;
+        }
+    }
+
+    private static Boolean isSensitiveFormField(String fieldName) {
+        return String.isNotBlank(fieldName) && REDACTED_FORM_FIELDS.contains(fieldName.toLowerCase());
     }
 
     /**
@@ -902,12 +1416,12 @@ public without sharing class SiteUtilities {
         String identifier = convertToString(formJson.get('identifier'));
         String code = convertToString(formJson.get('verificationCode'));
         String mobilePhone;
-        String username = String.isNotBlank(convertToString(formJson.get('Username'))) ? convertToString(formJson.get('Username')) : convertToString(formJson.get('Email'));
+        String username = String.isNotBlank(convertToString(formJson.get('Username'))) ? convertToString(formJson.get('Username')) : firstFormValue(formJson, 'Email', 'PersonEmail');
         
         //Do this to ensure the country code is formatted correctly. The value is stored as a string in the format "countryCode_Country" because codes are shared in some countries e.g. Canada/United States which should show as separate options, but give weird behaviour in picklists if the value is the same.
         String countryCode = extractCountryCode(formJson.get('countryCode'));
         if(String.isNotBlank(countryCode)) {
-            mobilePhone = UserManagement.formatPhoneNumber(countryCode, convertToString(formJson.get('MobilePhone'))); //Format the phone number with the user management class otherwise user isn't found!!
+            mobilePhone = UserManagement.formatPhoneNumber(countryCode, firstFormValue(formJson, 'MobilePhone', 'PersonMobilePhone')); //Format the phone number with the user management class otherwise user isn't found!!
         }
         
         // Variables to track IDs for logging
@@ -920,7 +1434,7 @@ public without sharing class SiteUtilities {
             
             // Populate logging IDs for successful self-registration verification
             List<User> registeredUsers = getUserIdWithUsername(username, mobilePhone);
-            if(!registeredUsers.isEmpty()) {
+            if(registeredUsers != null && !registeredUsers.isEmpty()) {
                 userIdForLogging = registeredUsers[0].Id;
                 if(registeredUsers[0].ContactId != null) {
                     contactIdForLogging = registeredUsers[0].ContactId;
@@ -928,34 +1442,41 @@ public without sharing class SiteUtilities {
                 }
             }
         } else {
-            List<User> user = getUserIdWithUsername(username, mobilePhone);
-            if(!user.isEmpty()) {
-                userIdForLogging = user[0].Id;
-                if(user[0].ContactId != null) {
-                    contactIdForLogging = user[0].ContactId;
-                    accountIdForLogging = user[0].Contact != null ? user[0].Contact.AccountId : null;
-                }
+            List<User> user = getPasswordlessLoginUser(username, mobilePhone);
+            if(user.isEmpty()) {
+                messages.add('Passwordless verification did not find a user for ' + username);
+                createLogEntry(convertToBoolean(lwcSettings.get('loggingEnabled')), String.join(messages,'\n'), ERROR_LOG_TYPE, componentName, null, null, null, OUTCOME_VERIFICATION_FAILED);
+                throw createGuestException(convertToString(lwcSettings.get('failedCodeVerificationMessage')));
+            }
+            userIdForLogging = user[0].Id;
+            if(user[0].ContactId != null) {
+                contactIdForLogging = user[0].ContactId;
+                accountIdForLogging = user[0].Contact != null ? user[0].Contact.AccountId : null;
             }
             res = UserManagement.verifyPasswordlessLogin(user[0].Id, method, identifier, code, resolvedStartUrl);
         }
         
-        messages.add('Validating verification code for user. Submitted data: ' + formJson);
+        messages.add('Validating verification code for user. Submitted data: ' + sanitiseFormInputs(formJson));
         
         if(res.success == false) { 
             messages.add('Unable to validate the verification code. Error was: ' + res.message);    
             createLogEntry(convertToBoolean(lwcSettings.get('loggingEnabled')), String.join(messages,'\n'), SiteUtilities.ERROR_LOG_TYPE, componentName, accountIdForLogging, userIdForLogging, contactIdForLogging, SiteUtilities.OUTCOME_VERIFICATION_FAILED);    
-            throw new AuraHandledException(convertToString(lwcSettings.get('failedCodeVerificationMessage')));
+            throw createGuestException(convertToString(lwcSettings.get('failedCodeVerificationMessage')));
         }
 
         System.PageReference page = res.redirect;
         url = page.getUrl();
 
-        Map<String, String> itemsToAdd = new Map<String, String>();
-        itemsToAdd.put('registerResult', '{"pageUrl":"' +  url + '","verificationSuccess":'+  res.success + '}');
-
         messages.add('Verification was successful. Redirecting user to: ' + url);
-        createLogEntry(convertToBoolean(lwcSettings.get('loggingEnabled')), String.join(messages,'\n'), SiteUtilities.INFORMATION_LOG_TYPE, componentName, accountIdForLogging, userIdForLogging, contactIdForLogging, SiteUtilities.OUTCOME_VERIFICATION_SUCCESS); 
-        return jsonBuilder('registerResult', itemsToAdd);    
+        createLogEntry(convertToBoolean(lwcSettings.get('loggingEnabled')), String.join(messages,'\n'), SiteUtilities.INFORMATION_LOG_TYPE, componentName, accountIdForLogging, userIdForLogging, contactIdForLogging, SiteUtilities.OUTCOME_VERIFICATION_SUCCESS);
+        return JSON.serialize(new Map<String, Object>{
+            'registerResult' => new List<Object>{
+                new Map<String, Object>{
+                    'pageUrl' => url,
+                    'verificationSuccess' => res.success
+                }
+            }
+        });    
     }
 
     /**
@@ -995,6 +1516,8 @@ public without sharing class SiteUtilities {
         public Boolean active;
         public String portalApiName;
         public Decimal displayOrder;
+        public Boolean validateEmailDomain;
+        public String emailDomainValidationMessage;
 
         public CustomConfigurationWrapper(SObject metadata) {
             this.fieldType = (String)metadata.get('Field_Type__c');
@@ -1028,6 +1551,13 @@ public without sharing class SiteUtilities {
             this.active = (Boolean)metadata.get('Active__c');
             this.portalApiName = (String)metadata.get('Portal_API_Name__c');
             this.displayOrder = (Decimal)metadata.get('Display_Order__c');
+            //Reading the email domain fields is only safe when the record came from Custom Registration Configuration, which selects them.
+            Boolean isRegistrationMetadata = metadata.getSObjectType() == Custom_Registration_Configuration__mdt.SObjectType;
+            this.validateEmailDomain = isRegistrationMetadata
+                && convertToBoolean(metadata.get('Validate_Email_Domain__c'));
+            this.emailDomainValidationMessage = isRegistrationMetadata
+                ? (String)metadata.get('Email_Domain_Validation_Message__c')
+                : null;
         }
 
         // Test-visible constructor for creating mock wrappers in tests
@@ -1067,6 +1597,8 @@ public without sharing class SiteUtilities {
             this.active = true;
             this.portalApiName = 'ALL';
             this.displayOrder = 1;
+            this.validateEmailDomain = false;
+            this.emailDomainValidationMessage = null;
         }
     }
 }
