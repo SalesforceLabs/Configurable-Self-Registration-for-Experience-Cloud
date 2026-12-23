@@ -55,7 +55,7 @@ If you only install the package and do not swap the components, existing sites k
 
 ## New Configuration Admin App
 
-v2.0 introduces a dedicated **Configuration** tab inside the **Configurable Self Registration & Login** Lightning app (`cmdtConfigurationAdmin` LWC) so admins can manage all Login and Self Registration Custom Metadata without manually editing records in Setup:
+v2.1 introduces a dedicated **Configuration** tab inside the **Configurable Self Registration & Login** Lightning app (`cmdtConfigurationAdmin` LWC) so admins can manage all Login and Self Registration Custom Metadata without manually editing records in Setup:
 
 * **Guided settings management** — Configure Site selection, Authentication mode (Password, Passwordless Email, or Passwordless SMS), Buttons & redirect, Logging, Record matching & creation (with Person Account vs Business Account / Contact toggle and Parent Account / Record Type pickers), and Error messages in one place.
 * **Per-site configuration & overrides** — Configure shared defaults (`ALL`) or select an individual Experience Cloud site to create site-specific settings and override individual field mappings without affecting other sites.
@@ -63,9 +63,7 @@ v2.0 introduces a dedicated **Configuration** tab inside the **Configurable Self
 * **Real-time deployment feedback** — Saving deploys Custom Metadata asynchronously and subscribes to the new `Experience_Cloud_CMDT_Deploy__e` Platform Event to refresh automatically when the deployment finishes.
 * **Dedicated admin permission set** — Assign **Custom Self Registration & Login Configuration - Internal Access** (`Custom_Experience_Cloud_Configuration_Access`, which includes the `Manage_Experience_Cloud_Auth_Configuration` custom permission) to admins who should have access to the Configuration tab.
 
-<!-- SCREENSHOT PLACEHOLDER: docs/images/admin-app-overview.png
-     What to capture: Full view of the "Configurable Self Registration & Login" app on the "Configuration" tab showing the Save/Refresh buttons and accordion sections. -->
-> **[Screenshot Placeholder: `/docs/images/admin-app-overview.png`]** — *Configuration tab in the Configurable Self Registration & Login app.*
+![Configuration tab in the Configurable Self Registration & Login app](docs/images/admin-app-overview.png)
 
 ## Email Domain Validation (Self Registration)
 
@@ -88,7 +86,7 @@ Apex loads the record whose Type matches and whose **Portal Name** is the curren
 
 Experience Cloud Log and Experience Cloud Event now include an **Outcome** picklist so reports can show *why* a login or registration succeeded or failed, not only Error vs Information.
 
-Outcome values include: Login Success, Login Failed, Registration Success, Username Exists, Username Not Found, Invalid Password, User Frozen, Password Lockout, Password Validation Failed, Record Create Failed, User Create Failed, Query Error, Configuration Error, No Record Found, Multiple Records Found, Verification Sent, Verification Send Failed, Verification Failed, Verification Success.
+Outcome values include: Login Success, Login Failed, Registration Success, Username Exists, Username Not Found, Invalid Password, User Frozen, Password Lockout, Password Validation Failed, Record Create Failed, User Create Failed, Query Error, Configuration Error, No Record Found, Multiple Records Found, Verification Sent, Verification Send Failed, Verification Failed, Verification Success, Email Domain Rejected.
 
 The **Experience Cloud Logging** dashboard has been rebuilt around this field. New reports (mostly last 30 days):
 
@@ -114,4 +112,5 @@ Enable Logging is the **Enable Logging** checkbox on the Login Logging and Self 
 
 * After login (and after registration login), a safe Experience Cloud `startURL` query parameter is honoured when it is a relative path or stays on the same site. Otherwise the **Portal Redirect** value on the settings record is used.
 * Field icons that toggle the input type (for example password show/hide on Login and Self Registration) are keyboard accessible. They render as `lightning-button-icon`, so Tab can focus them and Enter or Space activates them. Screen readers announce an action such as **Show Password** / **Hide Password**. Decorative icons (no toggle icon or type change) stay as non-focusable `lightning-icon`.
-* The installation and setup guide is now in the repository at `docs/INSTALLATION_GUIDE.md`.
+* Permission sets have been updated for v2.0: `Custom_Login_Guest_Access` has been removed, and the remaining guest, internal, and configuration admin permission sets have been aligned with the current Apex classes, fields, and custom permissions.
+* The installation and setup guide is now in the repository at `docs/INSTALLATION_GUIDE.md` with updated Configuration app screenshots.
