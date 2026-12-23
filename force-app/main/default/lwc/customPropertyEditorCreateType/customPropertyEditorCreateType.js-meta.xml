@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<LightningComponentBundle xmlns="http://soap.sforce.com/2006/04/metadata">
-    <apiVersion>65.0</apiVersion>
-    <isExposed>true</isExposed>
-    <masterLabel>@deprecated - Custom Property Editor for Object Create Type</masterLabel>
-    <targets>
-        <target>lightning__PropertyEditor</target>
-    </targets>
-</LightningComponentBundle>
